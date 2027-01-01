@@ -54,6 +54,7 @@ struct PullRequestFilter: Equatable, Codable {
         case repository
         case size
         case status
+        case published
     }
 
     static let sizes = ["XS", "S", "M", "L", "XL"]
@@ -61,13 +62,18 @@ struct PullRequestFilter: Equatable, Codable {
     var repositories: Set<String> = []
     var sizes: Set<String> = []
     var statuses: Set<StatusFilter> = []
+    var publishedOnly = false
 
-    var activeCount: Int { repositories.count + sizes.count + statuses.count }
+    var activeCount: Int { repositories.count + sizes.count + statuses.count + (publishedOnly ? 1 : 0) }
     var isActive: Bool { activeCount > 0 }
 
     static func size(of worktree: Worktree) -> String? {
         guard worktree.hasPullRequest else { return nil }
         return PullRequestPresentation.sizeLabel(lines: PullRequestPresentation.lines(worktree.pullRequest))
+    }
+
+    static func isPublished(_ worktree: Worktree) -> Bool {
+        worktree.hasPullRequest && !worktree.pullRequest.isDraft
     }
 
     func matches(_ row: UnifiedRow, ignoring facet: Facet? = nil) -> Bool {
@@ -80,6 +86,7 @@ struct PullRequestFilter: Equatable, Codable {
         if facet != .status, !statuses.isEmpty, !statuses.contains(where: { $0.matches(row.worktree) }) {
             return false
         }
+        if facet != .published, publishedOnly, !Self.isPublished(row.worktree) { return false }
         return true
     }
 
@@ -97,6 +104,10 @@ struct PullRequestFilter: Equatable, Codable {
 
     func count(_ rows: [UnifiedRow], status: StatusFilter) -> Int {
         rows.filter { status.matches($0.worktree) && matches($0, ignoring: .status) }.count
+    }
+
+    func publishedCount(_ rows: [UnifiedRow]) -> Int {
+        rows.filter { Self.isPublished($0.worktree) && matches($0, ignoring: .published) }.count
     }
 
     mutating func toggle(repository: String) { repositories.formSymmetricDifference([repository]) }
@@ -122,7 +133,20 @@ struct PullRequestFilter: Equatable, Codable {
         if !statuses.isEmpty {
             parts.append(StatusFilter.allCases.filter(statuses.contains).map(\.label).joined(separator: ", "))
         }
+        if publishedOnly { parts.append("Published") }
         return parts.joined(separator: " · ")
+    }
+}
+
+extension PullRequestFilter {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            repositories: try values.decode(Set<String>.self, forKey: .repositories),
+            sizes: try values.decode(Set<String>.self, forKey: .sizes),
+            statuses: try values.decode(Set<StatusFilter>.self, forKey: .statuses),
+            publishedOnly: try values.decodeIfPresent(Bool.self, forKey: .publishedOnly) ?? false
+        )
     }
 }
 

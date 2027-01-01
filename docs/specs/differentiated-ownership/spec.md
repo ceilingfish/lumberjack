@@ -215,7 +215,7 @@ The fields used:
 | `mergeStateStatus`  | `CLEAN`, `BLOCKED`, `BEHIND`, `DIRTY`, `UNSTABLE`, ... `DIRTY` means a merge conflict |
 | `reviewDecision`    | `APPROVED` / `CHANGES_REQUESTED` / `REVIEW_REQUIRED`                                 |
 | `statusCheckRollup` | per-check conclusions and `isRequired` — the static analysis signal                  |
-| `isDraft`           | shown on the row, and lowers the `mine` score                                        |
+| `isDraft`           | shown on the row, and ranks the PR lower in both tabs                                |
 
 **Conflicts are always against the PR's base branch, never the repository's
 default branch.** A stacked PR whose base is another feature branch conflicts
@@ -544,6 +544,7 @@ shows the effective size.
 | failing required checks               | +800   |
 | merge conflict (`DIRTY`)              | +600   |
 | any unresolved threads                | +300   |
+| draft                                 | +1,000 |
 
 The weights are starting values to tune. Changing them needs no proto change.
 `has_new_activity` feeds the `mine` score, so calling `MarkViewed` can reorder

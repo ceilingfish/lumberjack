@@ -7,7 +7,7 @@ import Testing
 private func pr(
     score: Int64 = 0, updated: Int64? = nil, failing: Int32 = 0, merge: Lumberjack_V1_MergeStateStatus = .clean,
     decision: Lumberjack_V1_ReviewDecision = .unspecified, unresolved: Int32 = 0,
-    approvedByMe: Bool = false, additions: Int32 = 0
+    approvedByMe: Bool = false, additions: Int32 = 0, draft: Bool = false
 ) -> Lumberjack_V1_PullRequestState {
     var p = Lumberjack_V1_PullRequestState()
     p.score = score
@@ -21,6 +21,7 @@ private func pr(
     p.reviewDecision = decision
     p.unresolvedThreadCount = unresolved
     p.additions = additions
+    p.isDraft = draft
     if approvedByMe {
         var r = Lumberjack_V1_Review()
         r.isMe = true
@@ -155,6 +156,37 @@ struct UnifiedListTests {
         #expect(!filter.sizes.contains("XS"))
     }
 
+    @Test("published hides drafts when on, shows everything when off, and narrows the other statuses")
+    func publishedOnly() {
+        let rows = [
+            row("a", "published", .theirs, pr()),
+            row("a", "published-failing", .theirs, pr(failing: 1)),
+            row("a", "draft-failing", .theirs, pr(failing: 1, draft: true)),
+            row("a", "no-pr", .theirs),
+        ]
+        var filter = PullRequestFilter()
+        #expect(filter.apply(rows).count == 4)
+        #expect(filter.publishedCount(rows) == 2)
+
+        filter.publishedOnly = true
+        #expect(filter.activeCount == 1)
+        #expect(filter.apply(rows).map(\.worktree.branchName) == ["published", "published-failing"])
+
+        filter.toggle(status: .failingChecks)
+        #expect(filter.apply(rows).map(\.worktree.branchName) == ["published-failing"])
+        #expect(filter.publishedCount(rows) == 1)
+        #expect(filter.summary(repositories: []) == "Failing checks · Published")
+    }
+
+    @Test("a filter saved before the published filter existed still loads")
+    func loadsFilterWithoutPublished() {
+        let defaults = isolatedDefaults()
+        let saved = #"{"repositories":["/a"],"sizes":["XS"],"statuses":["blocked"]}"#
+        defaults.set(Data(saved.utf8), forKey: FilterStore.key(for: .theirs))
+        let expected = PullRequestFilter(repositories: ["/a"], sizes: ["XS"], statuses: [.blocked])
+        #expect(FilterStore.load(.theirs, from: defaults) == expected)
+    }
+
     @Test("the summary names one repository, counts several, and lists sizes and statuses in display order")
     func summary() {
         let repos = [stubRepository(name: "alpha", path: "/a"), stubRepository(name: "beta", path: "/b")]
@@ -184,6 +216,7 @@ struct UnifiedListTests {
         mine.statuses = [.blocked]
         var incoming = PullRequestFilter()
         incoming.sizes = ["XS"]
+        incoming.publishedOnly = true
         FilterStore.save(mine, for: .mine, to: defaults)
         FilterStore.save(incoming, for: .theirs, to: defaults)
 

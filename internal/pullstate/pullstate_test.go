@@ -133,6 +133,7 @@ func TestScoreTheirs(t *testing.T) {
 		{"failing checks", github.PullState{Additions: 1}, failing, 801},
 		{"conflict", github.PullState{MergeStateStatus: "DIRTY"}, ChecksSummary{}, 600},
 		{"unresolved threads count once", github.PullState{UnresolvedThreads: 4}, ChecksSummary{}, 300},
+		{"draft", github.PullState{Additions: 5, IsDraft: true}, ChecksSummary{}, 1005},
 		{"new activity does not change size", github.PullState{Additions: 5}, ChecksSummary{}, 5},
 	}
 	for _, tc := range cases {

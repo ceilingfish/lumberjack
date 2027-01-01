@@ -382,6 +382,14 @@ struct MenuBarView: View {
                 }
             }
             filterSection("Status") {
+                if state.selectedTab == .theirs {
+                    FilterChip(
+                        label: "Published",
+                        count: filter.publishedCount(pool),
+                        on: filter.publishedOnly,
+                        tone: Palette.chipSlate
+                    ) { state.filter.publishedOnly.toggle() }
+                }
                 ForEach(StatusFilter.available(in: state.selectedTab), id: \.self) { status in
                     FilterChip(
                         label: status.label,

@@ -108,6 +108,7 @@ func Score(a schema.Authorship, ps github.PullState, checks ChecksSummary, newAc
 	s += when(failing, 800)
 	s += when(conflicted, 600)
 	s += when(ps.UnresolvedThreads > 0, 300)
+	s += when(ps.IsDraft, 1000)
 	return s
 }
 
