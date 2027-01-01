@@ -9,7 +9,12 @@ output="$repo_root/coverage-osx.lcov"
 cd macos
 
 profdata=".build/debug/codecov/default.profdata"
-binary=".build/debug/LumberjackMenuBarPackageTests.xctest/Contents/MacOS/LumberjackMenuBarPackageTests"
+binaries=(.build/debug/LumberjackMenuBar*Tests.xctest/Contents/MacOS/LumberjackMenuBar*Tests)
+
+if [ "${#binaries[@]}" -ne 1 ] || [ ! -f "${binaries[0]}" ]; then
+  echo "error: expected one test binary in macos/.build/debug, found: ${binaries[*]}" >&2
+  exit 1
+fi
 
 # Excludes .build/ (dependency checkouts and SwiftPM's derived runner.swift),
 # Tests/ and Generated/; sed rewrites llvm-cov's absolute paths repo-relative,
@@ -17,7 +22,7 @@ binary=".build/debug/LumberjackMenuBarPackageTests.xctest/Contents/MacOS/Lumberj
 xcrun llvm-cov export \
   -format=lcov \
   -instr-profile "$profdata" \
-  "$binary" \
+  "${binaries[0]}" \
   --ignore-filename-regex='(\.build|Tests|Generated)/' \
   | sed "s|^SF:$repo_root/|SF:|" > "$output"
 
