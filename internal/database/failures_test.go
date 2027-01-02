@@ -213,7 +213,7 @@ func TestWorktreeErrors(t *testing.T) {
 		{"SetWorktreePR", func(c *Client) error { return c.SetWorktreePR(ctx, 1, nil, "b") }},
 		{"TouchWorktreesSyncedAt", func(c *Client) error { return c.TouchWorktreesSyncedAt(ctx, 1, time.Unix(0, 0)) }},
 		{"SetWorktreeDirectory", func(c *Client) error { return c.SetWorktreeDirectory(ctx, 1, "/d") }},
-		{"SetWorktreeSetupError", func(c *Client) error { return c.SetWorktreeSetupError(ctx, 1, nil) }},
+		{"SetWorktreeSetup", func(c *Client) error { return c.SetWorktreeSetup(ctx, 1, schema.SetupPending, nil) }},
 		{"DeleteWorktree", func(c *Client) error { return c.DeleteWorktree(ctx, 1) }},
 	}
 	for _, op := range ops {

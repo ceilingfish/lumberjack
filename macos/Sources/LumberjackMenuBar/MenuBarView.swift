@@ -715,12 +715,17 @@ private struct WorktreeRow: View {
     }
 
     private var hasChips: Bool {
-        if !worktree.hasPullRequest || status != .inSync { return true }
+        if !worktree.hasPullRequest || status != .inSync || setupWarning != nil { return true }
         return worktree.authorship == .theirs || badge != .none
     }
 
     @ViewBuilder
     private var chips: some View {
+        if let setupWarning {
+            RowChip(text: setupWarning.label, symbol: "exclamationmark.triangle", tone: Palette.chipAmber)
+                .help(setupWarning.reason)
+                .accessibilityLabel("\(setupWarning.label): \(setupWarning.reason)")
+        }
         if status != .inSync || !worktree.hasPullRequest {
             RowChip(text: style.label, tone: style.tone)
         }
@@ -747,6 +752,10 @@ private struct WorktreeRow: View {
                 RowChip(text: "Review", symbol: "eye", tone: Palette.chipYellow)
             }
         }
+    }
+
+    private var setupWarning: SetupWarning? {
+        MenuBarPresentation.setupWarning(worktree)
     }
 
     private var badge: RowBadge {

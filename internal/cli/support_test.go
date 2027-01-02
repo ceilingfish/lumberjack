@@ -22,8 +22,13 @@ type stub struct {
 	logins     []string
 	syncEvents []*lumberjackv1.SyncResponse
 	err        error
-	consentErr error
-	sendErr    bool
+
+	setups       []*lumberjackv1.WorktreeSetup
+	setupsErr    error
+	consentErr   error
+	changeTo     string
+	consentState lumberjackv1.SetupState
+	consents     []string
 }
 
 func (s *stub) ListRepositories(context.Context, *lumberjackv1.ListRepositoriesRequest) (*lumberjackv1.ListRepositoriesResponse, error) {
@@ -38,16 +43,6 @@ func (s *stub) ListLogins(context.Context, *lumberjackv1.ListLoginsRequest) (*lu
 		return nil, s.err
 	}
 	return &lumberjackv1.ListLoginsResponse{Logins: s.logins}, nil
-}
-
-func (s *stub) SetSetupConsent(_ context.Context, req *lumberjackv1.SetSetupConsentRequest) (*lumberjackv1.SetSetupConsentResponse, error) {
-	if s.consentErr != nil {
-		return nil, s.consentErr
-	}
-	return &lumberjackv1.SetSetupConsentResponse{
-		Repository: &lumberjackv1.Repository{DirPrefix: req.GetRepository()},
-		Accepted:   !s.sendErr,
-	}, nil
 }
 
 func (s *stub) Sync(_ *lumberjackv1.SyncRequest, stream grpc.ServerStreamingServer[lumberjackv1.SyncResponse]) error {
@@ -115,4 +110,41 @@ func dial(t *testing.T) *client.Client {
 	}
 	t.Cleanup(func() { _ = c.Close() })
 	return c
+}
+
+func (s *stub) ListOutstandingSetups(context.Context, *lumberjackv1.ListOutstandingSetupsRequest) (*lumberjackv1.ListOutstandingSetupsResponse, error) {
+	if s.setupsErr != nil {
+		return nil, s.setupsErr
+	}
+	return &lumberjackv1.ListOutstandingSetupsResponse{Setups: s.setups}, nil
+}
+
+func (s *stub) SetSetupConsent(_ context.Context, req *lumberjackv1.SetSetupConsentRequest) (*lumberjackv1.SetSetupConsentResponse, error) {
+	if s.consentErr != nil {
+		return nil, s.consentErr
+	}
+	s.consents = append(s.consents, req.GetChecksum())
+	if s.changeTo != "" {
+		for _, w := range s.setups {
+			w.Checksum, w.Command = s.changeTo, "changed command"
+		}
+		s.changeTo = ""
+		return &lumberjackv1.SetSetupConsentResponse{}, nil
+	}
+	resp := &lumberjackv1.SetSetupConsentResponse{Accepted: true}
+	var left []*lumberjackv1.WorktreeSetup
+	for _, w := range s.setups {
+		if w.GetChecksum() != req.GetChecksum() {
+			left = append(left, w)
+			continue
+		}
+		w.State, w.Trusted = s.consentState, true
+		if s.consentState == lumberjackv1.SetupState_SETUP_STATE_FAILED {
+			w.Error = "exit status 1"
+			left = append(left, w)
+		}
+		resp.Setups = append(resp.Setups, w)
+	}
+	s.setups = left
+	return resp, nil
 }

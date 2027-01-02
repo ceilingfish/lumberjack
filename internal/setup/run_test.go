@@ -3,387 +3,85 @@ package setup
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-func TestRunCopyFile(t *testing.T) {
-	main := t.TempDir()
-	wt := t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg, err := Parse([]byte(`
-steps:
-  - type: copy-file
-    copy_file:
-      source: .env
-      destination: nested/.env
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	step, err := Run(context.Background(), cfg, Options{MainCheckout: main, WorktreeDir: wt})
-	if err != nil {
-		t.Fatalf("Run: %v (step %s)", err, step)
-	}
-	got, err := os.ReadFile(filepath.Join(wt, "nested", ".env"))
-	if err != nil {
-		t.Fatalf("reading copied file: %v", err)
-	}
-	if string(got) != "SECRET=1\n" {
-		t.Fatalf("copied content = %q", got)
-	}
-}
-
-func TestRunCommandSkippedWithoutConsent(t *testing.T) {
-	wt := t.TempDir()
-	marker := filepath.Join(wt, "ran")
-	cfg, err := Parse([]byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: touch ran
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	step, err := Run(context.Background(), cfg, Options{MainCheckout: wt, WorktreeDir: wt, Consented: false})
-	if err != nil {
-		t.Fatalf("Run: %v (step %s)", err, step)
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatal("run-command executed despite no consent")
-	}
-}
-
-func TestRunCommandRunsWithConsent(t *testing.T) {
-	wt := t.TempDir()
-	marker := filepath.Join(wt, "ran")
-	cfg, err := Parse([]byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: touch ran
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	step, err := Run(context.Background(), cfg, Options{MainCheckout: wt, WorktreeDir: wt, Consented: true})
-	if err != nil {
-		t.Fatalf("Run: %v (step %s)", err, step)
-	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatal("run-command did not execute despite consent")
-	}
-}
-
-func TestRunFailFastStopsRemainingSteps(t *testing.T) {
-	main := t.TempDir()
-	wt := t.TempDir()
-	marker := filepath.Join(wt, "should-not-exist")
-	cfg, err := Parse([]byte(`
-steps:
-  - type: copy-file
-    copy_file:
-      source: missing-file
-      destination: dest
-  - type: run-command
-    run_command:
-      command: touch should-not-exist
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	step, err := Run(context.Background(), cfg, Options{MainCheckout: main, WorktreeDir: wt, Consented: true})
-	if err == nil {
-		t.Fatal("Run: want error from missing source file, got nil")
-	}
-	if step != "step 1 (copy-file)" {
-		t.Fatalf("failed step = %q, want %q", step, "step 1 (copy-file)")
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatal("later step ran despite earlier failure")
-	}
-}
-
-func TestRunCommandTimeout(t *testing.T) {
-	wt := t.TempDir()
-	cfg, err := Parse([]byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: sleep 5
-`))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	step, err := Run(context.Background(), cfg, Options{
-		MainCheckout: wt, WorktreeDir: wt, Consented: true,
-		CommandTimeout: 10 * 1e6, // 10ms
-	})
-	if err == nil {
-		t.Fatal("Run: want timeout error, got nil")
-	}
-	if step != "step 1 (run-command)" {
-		t.Fatalf("failed step = %q", step)
-	}
-}
-
-// PreserveExisting asks "has the user put something here", so a symlink counts
-// as something — following it would clobber a target that may be well outside
-// the worktree, and a dangling one is as likely to be deliberate as junk.
-func TestRunCopyFilePreservesExistingSymlink(t *testing.T) {
-	main, wt := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, ".env"), []byte("from-main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// Two destinations: one symlink to a real file elsewhere, one dangling.
-	outside := filepath.Join(t.TempDir(), "real.env")
-	if err := os.WriteFile(outside, []byte("mine\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(wt, "linked.env")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(wt, "nope"), filepath.Join(wt, "dangling.env")); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := &Config{Steps: []Step{
-		{Type: StepCopyFile, CopyFile: &CopyFile{Source: ".env", Destination: "linked.env"}},
-		{Type: StepCopyFile, CopyFile: &CopyFile{Source: ".env", Destination: "dangling.env"}},
-	}}
-	if _, err := Run(context.Background(), cfg, Options{
-		MainCheckout: main, WorktreeDir: wt, PreserveExisting: true,
-	}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-
-	// The symlink's target must be untouched, and the link still a link.
-	got, err := os.ReadFile(outside)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != "mine\n" {
-		t.Errorf("followed the symlink and overwrote its target: %q", got)
-	}
-	for _, name := range []string{"linked.env", "dangling.env"} {
-		fi, err := os.Lstat(filepath.Join(wt, name))
-		if err != nil {
+func TestRunInjectsPathsAndKeepsTheEnvironment(t *testing.T) {
+	root := t.TempDir()
+	repository, worktree := filepath.Join(root, "main checkout"), filepath.Join(root, "work tree")
+	for _, dir := range []string{repository, worktree} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if fi.Mode()&os.ModeSymlink == 0 {
-			t.Errorf("%s is no longer a symlink; the copy replaced it", name)
-		}
 	}
-}
-
-func TestRunCommandStreamsToOutput(t *testing.T) {
-	wt := t.TempDir()
-	cfg := &Config{Steps: []Step{
-		{Type: StepRunCommand, RunCommand: &RunCommand{Command: "echo streamed"}},
-	}}
-	var buf bytes.Buffer
-	if step, err := Run(context.Background(), cfg, Options{
-		MainCheckout: wt, WorktreeDir: wt, Consented: true, Output: &buf,
-	}); err != nil {
-		t.Fatalf("Run: %v (step %s)", err, step)
-	}
-	if !strings.Contains(buf.String(), "streamed") {
-		t.Fatalf("Output = %q, want the command's output streamed to it", buf.String())
-	}
-}
-
-func TestRunCommandStreamingFailureReportsStep(t *testing.T) {
-	wt := t.TempDir()
-	cfg := &Config{Steps: []Step{
-		{Type: StepRunCommand, RunCommand: &RunCommand{Command: "echo boom >&2; exit 3"}},
-	}}
-	var buf bytes.Buffer
-	step, err := Run(context.Background(), cfg, Options{
-		MainCheckout: wt, WorktreeDir: wt, Consented: true, Output: &buf,
-	})
-	if err == nil {
-		t.Fatal("Run: want an error from a failing command, got nil")
-	}
-	if step != "step 1 (run-command)" {
-		t.Fatalf("failed step = %q, want step 1 (run-command)", step)
-	}
-	if !strings.Contains(buf.String(), "boom") {
-		t.Fatalf("Output = %q, want the failing command's stderr", buf.String())
-	}
-}
-
-func TestRunCommandFailureWithoutOutputReportsBareError(t *testing.T) {
-	wt := t.TempDir()
-	cfg := &Config{Steps: []Step{
-		{Type: StepRunCommand, RunCommand: &RunCommand{Command: "exit 7"}},
-	}}
-	step, err := Run(context.Background(), cfg, Options{MainCheckout: wt, WorktreeDir: wt, Consented: true})
-	if err == nil {
-		t.Fatal("Run: want an error from a failing command, got nil")
-	}
-	if step != "step 1 (run-command)" {
-		t.Fatalf("failed step = %q, want step 1 (run-command)", step)
-	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) {
-		t.Fatalf("error = %v, want an *exec.ExitError", err)
-	}
-	if got, want := err.Error(), exitErr.Error(); got != want {
-		t.Fatalf("error = %q, want just %q when the command printed nothing", got, want)
-	}
-	if got := exitErr.ExitCode(); got != 7 {
-		t.Fatalf("exit code = %d, want 7", got)
-	}
-}
-
-func TestRunCommandFailureIncludesOutput(t *testing.T) {
-	wt := t.TempDir()
-	cfg := &Config{Steps: []Step{
-		{Type: StepRunCommand, RunCommand: &RunCommand{Command: "echo diagnostic; exit 1"}},
-	}}
-	_, err := Run(context.Background(), cfg, Options{MainCheckout: wt, WorktreeDir: wt, Consented: true})
-	if err == nil {
-		t.Fatal("Run: want an error, got nil")
-	}
-	if !strings.Contains(err.Error(), "diagnostic") {
-		t.Fatalf("error = %q, want the command's output included", err)
-	}
-}
-
-func TestRunCopyFileDirectorySource(t *testing.T) {
-	main, wt := t.TempDir(), t.TempDir()
-	if err := os.Mkdir(filepath.Join(main, "adir"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(repository, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &Config{Steps: []Step{
-		{Type: StepCopyFile, CopyFile: &CopyFile{Source: "adir", Destination: "dest"}},
-	}}
-	step, err := Run(context.Background(), cfg, Options{MainCheckout: main, WorktreeDir: wt})
-	if err == nil {
-		t.Fatal("Run: want an error when the source cannot be read, got nil")
-	}
-	if step != "step 1 (copy-file)" {
-		t.Fatalf("failed step = %q", step)
-	}
-	if !strings.Contains(err.Error(), "reading adir") {
-		t.Fatalf("error = %q, want it to name the source it could not read", err)
-	}
-}
+	t.Setenv("INHERITED", "kept")
 
-func TestRunCopyFileDestinationDirectoryCollision(t *testing.T) {
-	main, wt := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, ".env"), []byte("x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(wt, "blocker"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &Config{Steps: []Step{
-		{Type: StepCopyFile, CopyFile: &CopyFile{Source: ".env", Destination: "blocker/.env"}},
-	}}
-	_, err := Run(context.Background(), cfg, Options{MainCheckout: main, WorktreeDir: wt})
-	if err == nil {
-		t.Fatal("Run: want an error when the destination directory cannot be created, got nil")
-	}
-	if !strings.Contains(err.Error(), "creating destination directory") {
-		t.Fatalf("error = %q, want it to say the destination directory could not be created", err)
-	}
-}
-
-func TestRunCopyFileUnwritableDestination(t *testing.T) {
-	main, wt := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, ".env"), []byte("x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(wt, ".env"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &Config{Steps: []Step{
-		{Type: StepCopyFile, CopyFile: &CopyFile{Source: ".env", Destination: ".env"}},
-	}}
-	_, err := Run(context.Background(), cfg, Options{MainCheckout: main, WorktreeDir: wt})
-	if err == nil {
-		t.Fatal("Run: want an error when the destination cannot be written, got nil")
-	}
-	if !strings.Contains(err.Error(), "writing .env") {
-		t.Fatalf("error = %q, want it to name the destination it could not write", err)
-	}
-}
-
-func TestRunCopyFilePreservesSourceMode(t *testing.T) {
-	main, wt := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, "hook.sh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &Config{Steps: []Step{
-		{Type: StepCopyFile, CopyFile: &CopyFile{Source: "hook.sh", Destination: "hook.sh"}},
-	}}
-	if _, err := Run(context.Background(), cfg, Options{MainCheckout: main, WorktreeDir: wt}); err != nil {
+	command := "cp \"$LUMBERJACK_REPOSITORY_PATH/.env\" .\n" +
+		"printf '%s' \"$LUMBERJACK_WORKTREE_PATH|$INHERITED\" > \"$LUMBERJACK_WORKTREE_PATH/out\""
+	if err := Run(context.Background(), command, Options{RepositoryPath: repository, WorktreePath: worktree}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	fi, err := os.Stat(filepath.Join(wt, "hook.sh"))
+	if _, err := os.Stat(filepath.Join(worktree, ".env")); err != nil {
+		t.Errorf("expected .env copied from the main checkout: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(worktree, "out"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fi.Mode().Perm(); got != 0o755 {
-		t.Fatalf("copied mode = %o, want 755", got)
+	if want := worktree + "|kept"; string(got) != want {
+		t.Errorf("out = %q, want %q", got, want)
 	}
 }
 
-func TestRunCopyFileOverwritesWithoutPreserveExisting(t *testing.T) {
-	main, wt := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, ".env"), []byte("from-main\n"), 0o600); err != nil {
-		t.Fatal(err)
+func TestRunStopsAtTheFirstFailingLine(t *testing.T) {
+	dir := t.TempDir()
+	err := Run(context.Background(), "echo broken >&2; false\ntouch later", Options{WorktreePath: dir})
+	if err == nil || !strings.Contains(err.Error(), "broken") {
+		t.Errorf("err = %v, want the failing line's output", err)
 	}
-	if err := os.WriteFile(filepath.Join(wt, ".env"), []byte("stale\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(dir, "later")); !os.IsNotExist(err) {
+		t.Errorf("a later line ran (stat err = %v)", err)
 	}
-	cfg := &Config{Steps: []Step{
-		{Type: StepCopyFile, CopyFile: &CopyFile{Source: ".env", Destination: ".env"}},
-	}}
-	if _, err := Run(context.Background(), cfg, Options{MainCheckout: main, WorktreeDir: wt}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	got, err := os.ReadFile(filepath.Join(wt, ".env"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != "from-main\n" {
-		t.Fatalf("destination = %q, want it overwritten from the main checkout", got)
+	if err := Run(context.Background(), "exit 3", Options{WorktreePath: dir}); err == nil || err.Error() != "exit status 3" {
+		t.Errorf("err = %v, want the bare exit status", err)
 	}
 }
 
-func TestRunCopyFilePreserveExistingStillCopiesWhenAbsent(t *testing.T) {
-	main, wt := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(main, ".env"), []byte("from-main\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &Config{Steps: []Step{
-		{Type: StepCopyFile, CopyFile: &CopyFile{Source: ".env", Destination: ".env"}},
-	}}
-	if _, err := Run(context.Background(), cfg, Options{
-		MainCheckout: main, WorktreeDir: wt, PreserveExisting: true,
-	}); err != nil {
+func TestRunStreamsOutput(t *testing.T) {
+	var out bytes.Buffer
+	if err := Run(context.Background(), "echo hello", Options{WorktreePath: t.TempDir(), Output: &out}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	got, err := os.ReadFile(filepath.Join(wt, ".env"))
-	if err != nil {
-		t.Fatalf("PreserveExisting skipped a copy with nothing at the destination: %v", err)
+	if out.String() != "hello\n" {
+		t.Errorf("out = %q", out.String())
 	}
-	if string(got) != "from-main\n" {
-		t.Fatalf("destination = %q", got)
+}
+
+func TestRunTimesOut(t *testing.T) {
+	start := time.Now()
+	err := Run(context.Background(), "exec sleep 30", Options{WorktreePath: t.TempDir(), CommandTimeout: 50 * time.Millisecond})
+	if err == nil {
+		t.Error("expected a timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("Run took %v", elapsed)
+	}
+}
+
+func TestRunDoesNotWaitForABackgroundProcess(t *testing.T) {
+	t.Parallel()
+	start := time.Now()
+	if err := Run(context.Background(), "sleep 20 &", Options{WorktreePath: t.TempDir()}); err != nil {
+		t.Errorf("Run: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 15*time.Second {
+		t.Errorf("Run took %v", elapsed)
 	}
 }

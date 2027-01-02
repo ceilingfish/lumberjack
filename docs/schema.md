@@ -33,7 +33,7 @@ One row per tracked repo. This is the identity Lumberjack syncs against.
 
 ### `trusted_setup_steps`
 
-The `.lumberjack.yml` versions the local user has agreed to run for a repo, one row per distinct content checksum. Trust is additive and never expires: a checksum trusted once stays trusted, so moving between branches whose setup steps differ only asks once per version. Consent is local to the machine — nothing about it is pushed or shared.
+The `.lumberjack.yml` versions the local user has agreed to run for a repo, one row per distinct content checksum. Trust is additive and never expires: a checksum trusted once stays trusted, so moving between branches whose setup differs only asks once per version. Consent is local to the machine — nothing about it is pushed or shared.
 
 | Column          | Type      | Notes                                                                    |
 | --------------- | --------- | ------------------------------------------------------------------------ |
@@ -42,7 +42,7 @@ The `.lumberjack.yml` versions the local user has agreed to run for a repo, one 
 | `checksum`      | text      | Content checksum (sha256) of the `.lumberjack.yml` that was trusted      |
 | `trusted_at`    | timestamp | When it was trusted; re-trusting the same checksum keeps the original    |
 
-Unique on (`repository_id`, `checksum`). `SetupSteps.is_trusted` on the wire means the default branch's current checksum is one of these rows.
+Unique on (`repository_id`, `checksum`). A row is only needed for a command that differs from the default branch's and, for `local`, from the main checkout's too ([Worktree setup](prd.md#worktree-setup)).
 
 ### `pull_requests`
 
@@ -75,7 +75,8 @@ The local side, and the crucial branch ↔ directory mapping. Holds only what gi
 | `directory_path`   | text      | The actual resolved path — stored, never recomputed                                                                    |
 | `last_synced_at`   | timestamp | When Lumberjack last reconciled this worktree                                                                          |
 | `created_at`       | timestamp |                                                                                                                        |
-| `setup_error`      | text      | Nullable; names the `.lumberjack.yml` setup step that failed when this worktree was cloned (fail-fast — later steps are skipped, the worktree is kept). Folded into the live reconciliation note/status |
+| `setup_state`      | text      | `pending` (not run, or interrupted), `untrusted` (the command differs from the main branch's and is not trusted), `failed` or `succeeded` (completed, or no command applies). Defaults to `pending`. `pending` and `untrusted` do not affect reconciliation status |
+| `setup_error`      | text      | Nullable; why setup is `failed`, or why a `pending` one could not start. A failure is also folded into the live reconciliation note/status |
 | `origin`           | text      | `local` (`worktree add`), `synced` (created for an open PR) or `adopted` (found on disk) |
 | `authorship_override` | text   | Nullable; `mine` or `theirs`, set by `lumberjack set-authorship`. Null means authorship is derived (`docs/ownership.md`) |
 

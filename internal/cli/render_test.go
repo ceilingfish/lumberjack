@@ -123,13 +123,15 @@ func TestEmitRepositoryDetailCoversEveryOptionalField(t *testing.T) {
 	r.LastSyncStatus = lumberjackv1.SyncStatus_SYNC_STATUS_ERROR
 	boom := "boom"
 	r.LastSyncError = &boom
-	r.SetupSteps = &lumberjackv1.SetupSteps{IsDefined: true, Steps: []string{"make"}}
+	r.OutstandingSetups = []*lumberjackv1.WorktreeSetup{{
+		BranchName: "feature/x", State: lumberjackv1.SetupState_SETUP_STATE_UNTRUSTED,
+	}}
 
 	var out bytes.Buffer
 	if err := EmitRepositoryDetail(&out, present.Color, r); err != nil {
 		t.Fatalf("EmitRepositoryDetail: %v", err)
 	}
-	for _, want := range []string{"Name:", "Login:", "Last error:", "boom", "consent pending"} {
+	for _, want := range []string{"Name:", "Login:", "Last error:", "boom", "Setup:", "feature/x", "lumberjack sync"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("out = %q, want it to contain %q", out.String(), want)
 		}

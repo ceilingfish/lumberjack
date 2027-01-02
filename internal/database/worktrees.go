@@ -13,6 +13,9 @@ func (c *Client) CreateWorktree(ctx context.Context, wt *schema.Worktree) error 
 	if wt.Origin == "" {
 		wt.Origin = schema.OriginAdopted
 	}
+	if wt.SetupState == "" {
+		wt.SetupState = schema.SetupPending
+	}
 	if _, err := c.NewInsert().Model(wt).Exec(ctx); err != nil {
 		return fmt.Errorf("inserting worktree: %w", err)
 	}
@@ -87,9 +90,6 @@ func (c *Client) SetWorktreeDirectory(ctx context.Context, id int64, dir string)
 	return nil
 }
 
-// SetWorktreeSetupError records (or clears, with nil) the setup step that
-// failed when this worktree was cloned, surfaced alongside its live
-// reconciliation status.
 func (c *Client) SetWorktreeBranch(ctx context.Context, id int64, branch string) error {
 	if _, err := c.NewUpdate().Model((*schema.Worktree)(nil)).
 		Set("branch_name = ?", branch).
@@ -99,11 +99,12 @@ func (c *Client) SetWorktreeBranch(ctx context.Context, id int64, branch string)
 	return nil
 }
 
-func (c *Client) SetWorktreeSetupError(ctx context.Context, id int64, msg *string) error {
+func (c *Client) SetWorktreeSetup(ctx context.Context, id int64, state schema.SetupState, reason *string) error {
 	if _, err := c.NewUpdate().Model((*schema.Worktree)(nil)).
-		Set("setup_error = ?", msg).
+		Set("setup_state = ?", state).
+		Set("setup_error = ?", reason).
 		Where(whereID, id).Exec(ctx); err != nil {
-		return fmt.Errorf("updating worktree setup error: %w", err)
+		return fmt.Errorf("updating worktree setup: %w", err)
 	}
 	return nil
 }

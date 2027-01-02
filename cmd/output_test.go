@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,9 +13,7 @@ import (
 
 	"github.com/ceilingfish/lumberjack/internal/cli"
 
-	"github.com/ceilingfish/lumberjack/pkg/client"
 	lumberjackv1 "github.com/ceilingfish/lumberjack/pkg/client/lumberjack/v1"
-	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -255,7 +252,8 @@ func TestCmdWorktreeAddJSON(t *testing.T) {
 
 func TestCmdWorktreeAddSurfacesAFailedWarningWrite(t *testing.T) {
 	serveService(t, &coverStub{addWT: &lumberjackv1.AddWorktreeResponse{
-		DirectoryPath: "/p/n-x", Branch: "feature/x", SetupError: "step 1 failed",
+		DirectoryPath: "/p/n-x", Branch: "feature/x",
+		SetupState: lumberjackv1.SetupState_SETUP_STATE_FAILED, SetupError: "exit status 1",
 	}})
 
 	var errOut bytes.Buffer
@@ -346,31 +344,6 @@ func TestCmdSetLoginJSON(t *testing.T) {
 	}
 }
 
-func TestCmdStatusSurfacesFailedConsentWrites(t *testing.T) {
-	cases := []struct {
-		name    string
-		stdin   string
-		succeed int
-	}{
-		{name: "the preamble", stdin: "", succeed: 1},
-		{name: "the command list", stdin: "", succeed: 2},
-		{name: "the refusal", stdin: "n\n", succeed: 4},
-		{name: "the confirmation", stdin: "y\n", succeed: 4},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			serveService(t, &coverStub{repo: &lumberjackv1.Repository{
-				DirPrefix: "n", SetupSteps: pendingSetupSteps("make setup"),
-			}})
-			var errOut bytes.Buffer
-			err := runCmd(t, c.stdin, &flakyWriter{succeed: c.succeed}, &errOut, "status", "--repository", "n")
-			if !errors.Is(err, errWrite) {
-				t.Errorf("err = %v, want the failed write", err)
-			}
-		})
-	}
-}
-
 func TestCmdStatusRendersEveryDetailField(t *testing.T) {
 	syncedAt := time.Date(2024, 5, 6, 7, 8, 0, 0, time.Local)
 	lastErr := "gh rate limited"
@@ -422,130 +395,6 @@ func TestReinstallDaemonSurfacesAFailedInstall(t *testing.T) {
 	}
 }
 
-func TestSetupStepsJSONAndFailedWrites(t *testing.T) {
-	cases := []struct {
-		name string
-		args []string
-	}{
-		{name: "add", args: []string{"setup-steps", "add", "echo hi"}},
-		{name: "add duplicate", args: []string{"setup-steps", "add", "true"}},
-		{name: "remove", args: []string{"setup-steps", "remove", "true"}},
-		{name: "run", args: []string{"setup-steps", "run"}},
-	}
-	for _, c := range cases {
-		t.Run(c.name+" json", func(t *testing.T) {
-			setupRepo(t)
-			if _, err := run(t, "", "setup-steps", "add", "true"); err != nil {
-				t.Fatal(err)
-			}
-			var out, errOut bytes.Buffer
-			if err := runCmd(t, "", &out, &errOut,
-				append([]string{"--format", "json"}, c.args...)...); err != nil {
-				t.Fatalf("%v: %v", c.args, err)
-			}
-			var decoded map[string]any
-			if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
-				t.Fatalf("output is not valid JSON: %v (%q)", err, out.String())
-			}
-			if decoded["message"] == nil {
-				t.Errorf("decoded = %+v, want a message", decoded)
-			}
-		})
-		t.Run(c.name+" failed write", func(t *testing.T) {
-			setupRepo(t)
-			if _, err := run(t, "", "setup-steps", "add", "true"); err != nil {
-				t.Fatal(err)
-			}
-			var errOut bytes.Buffer
-			if err := runCmd(t, "", failWriter{}, &errOut, c.args...); !errors.Is(err, errWrite) {
-				t.Errorf("%v: err = %v, want the failed write", c.args, err)
-			}
-		})
-	}
-}
-
-func TestCmdSetupListSurfacesAFailedWrite(t *testing.T) {
-	setupRepo(t)
-	if _, err := run(t, "", "setup-steps", "add", "make setup"); err != nil {
-		t.Fatal(err)
-	}
-	var errOut bytes.Buffer
-	if err := runCmd(t, "", failWriter{}, &errOut, "setup-steps", "list"); !errors.Is(err, errWrite) {
-		t.Errorf("err = %v, want the failed write", err)
-	}
-}
-
-func TestCmdSetupRunSurfacesAFailedInheritanceNotice(t *testing.T) {
-	setupLinkedWorktree(t, "steps:\n  - type: run-command\n    run_command:\n      command: true\n")
-	var out bytes.Buffer
-	if err := runCmd(t, "", &out, failWriter{}, "setup-steps", "run"); !errors.Is(err, errWrite) {
-		t.Errorf("err = %v, want the failed progress write", err)
-	}
-}
-
-func TestWriteSetupMessageJSON(t *testing.T) {
-	setupRepo(t)
-	out, err := run(t, "", "--format", "json", "setup-steps", "run")
-	if err != nil {
-		t.Fatalf("setup-steps run --format json: %v", err)
-	}
-	var decoded map[string]any
-	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
-		t.Fatalf("output is not valid JSON: %v (%q)", err, out)
-	}
-	if decoded["message"] != "No setup steps configured." {
-		t.Errorf("decoded = %+v", decoded)
-	}
-}
-
-func dialStub(t *testing.T) *client.Client {
-	t.Helper()
-	cl, err := client.Dial()
-	if err != nil {
-		t.Fatalf("Dial: %v", err)
-	}
-	t.Cleanup(func() { _ = cl.Close() })
-	return cl
-}
-
-func TestPromptSetupConsentSurfacesFailedWrites(t *testing.T) {
-	cases := []struct {
-		name    string
-		succeed int
-	}{
-		{name: "the preamble", succeed: 0},
-		{name: "the command list", succeed: 1},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			serveService(t, &coverStub{})
-			cmd := &cobra.Command{}
-			cmd.SetOut(&flakyWriter{succeed: c.succeed})
-			cmd.SetErr(io.Discard)
-			cmd.SetIn(strings.NewReader("y\n"))
-
-			repo := &lumberjackv1.Repository{DirPrefix: "n", SetupSteps: pendingSetupSteps("make setup")}
-			err := cli.PromptSetupConsent(context.Background(), cmd, dialStub(t), "n", repo)
-			if !errors.Is(err, errWrite) {
-				t.Errorf("err = %v, want the failed write", err)
-			}
-		})
-	}
-}
-
-func TestPromptSetupConsentSurfacesAFailedRecord(t *testing.T) {
-	serveService(t, &coverStub{setConsentErr: errors.New("boom")})
-	cmd := &cobra.Command{}
-	cmd.SetOut(io.Discard)
-	cmd.SetErr(io.Discard)
-	cmd.SetIn(strings.NewReader("y\n"))
-
-	repo := &lumberjackv1.Repository{DirPrefix: "n", SetupSteps: pendingSetupSteps("make setup")}
-	if err := cli.PromptSetupConsent(context.Background(), cmd, dialStub(t), "n", repo); err == nil {
-		t.Error("expected the failed consent record to surface")
-	}
-}
-
 func TestRunInstallDefaultsTheBinDirToTheHomeDirectory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -590,24 +439,5 @@ func TestInstallCLISurfacesAFailedCopy(t *testing.T) {
 	_, err := installCLI(io.Discard, filepath.Join(t.TempDir(), "absent"), t.TempDir(), false)
 	if err == nil || !strings.Contains(err.Error(), "copying CLI binary") {
 		t.Errorf("err = %v, want the wrapped copy failure", err)
-	}
-}
-
-func TestSetupStepsSurfaceAFailedSave(t *testing.T) {
-	dir := setupRepo(t)
-	if _, err := run(t, "", "setup-steps", "add", "true"); err != nil {
-		t.Fatal(err)
-	}
-	config := filepath.Join(dir, ".lumberjack.yml")
-	if err := os.Chmod(config, 0o400); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(config, 0o600) })
-
-	if _, err := run(t, "", "setup-steps", "add", "echo hi"); err == nil {
-		t.Error("expected setup-steps add to fail when the config cannot be written")
-	}
-	if _, err := run(t, "", "setup-steps", "remove", "true"); err == nil {
-		t.Error("expected setup-steps remove to fail when the config cannot be written")
 	}
 }

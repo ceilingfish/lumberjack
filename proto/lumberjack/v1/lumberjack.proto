@@ -53,7 +53,7 @@ service LumberjackService {
   // conventional location sync would use — `lumberjack worktree add BRANCH
   // [--repository NAME]`. The branch may be new (created off the default
   // branch), already on the remote, or an existing local branch. The
-  // repository's setup steps run against the new worktree afterwards.
+  // repository's setup command runs in the new worktree afterwards.
   rpc AddWorktree(AddWorktreeRequest) returns (AddWorktreeResponse);
 
   // DeleteWorktree removes a worktree —
@@ -86,13 +86,15 @@ service LumberjackService {
   // far behind is disconnected rather than allowed to stall the daemon.
   rpc Watch(WatchRequest) returns (stream WatchResponse);
 
-  // SetSetupConsent records the local user's consent to run a repository's
-  // current trusted `.lumberjack.yml` run-command steps. Consent is bound to
-  // the config's content: a later change to `.lumberjack.yml` makes it
-  // pending again.
   rpc SetSetupConsent(SetSetupConsentRequest) returns (SetSetupConsentResponse);
 
   rpc TrustSetupSteps(TrustSetupStepsRequest) returns (TrustSetupStepsResponse);
+
+  rpc ListOutstandingSetups(ListOutstandingSetupsRequest) returns (ListOutstandingSetupsResponse);
+
+  rpc GetWorktreeSetup(GetWorktreeSetupRequest) returns (GetWorktreeSetupResponse);
+
+  rpc RecordSetupResult(RecordSetupResultRequest) returns (RecordSetupResultResponse);
 
   rpc SetAuthorship(SetAuthorshipRequest) returns (SetAuthorshipResponse);
 
@@ -260,7 +262,33 @@ message Repository {
   // The gh account this repo was registered under; the daemon switches to it
   // before operating on the repo. Empty for repos tracked before login capture.
   string login = 13;
-  SetupSteps setup_steps = 15;
+  SetupSteps setup_steps = 15 [deprecated = true];
+  repeated WorktreeSetup outstanding_setups = 16;
+}
+
+enum SetupState {
+  SETUP_STATE_UNSPECIFIED = 0;
+  SETUP_STATE_PENDING = 1;
+  SETUP_STATE_UNTRUSTED = 2;
+  SETUP_STATE_FAILED = 3;
+  SETUP_STATE_SUCCEEDED = 4;
+}
+
+message WorktreeSetup {
+  string repository = 1;
+  string repository_path = 2;
+  string branch_name = 3;
+  string directory_path = 4;
+  SetupState state = 5;
+  string error = 6;
+  string setup_key = 7;
+  string command = 8;
+  string checksum = 9;
+  string config_path = 10;
+  string main_command = 11;
+  string main_config_path = 12;
+  string other_command = 13;
+  bool trusted = 14;
 }
 
 message SetupSteps {
@@ -311,6 +339,8 @@ message Worktree {
   Authorship authorship = 13;
   optional PullRequestState pull_request = 14;
   bool authorship_overridden = 15;
+  SetupState setup_state = 16;
+  string setup_error = 17;
 }
 
 message HealthRequest {}
@@ -393,11 +423,13 @@ message SetSetupConsentRequest {
   // resolves either form.
   string repository = 1;
   string checksum = 2;
+  string directory_path = 3;
 }
 
 message SetSetupConsentResponse {
   Repository repository = 1;
   bool accepted = 2;
+  repeated WorktreeSetup setups = 3;
 }
 
 message TrustSetupStepsRequest {
@@ -410,6 +442,31 @@ message TrustSetupStepsRequest {
 message TrustSetupStepsResponse {
   Repository repository = 1;
 }
+
+message ListOutstandingSetupsRequest {
+  string repository = 1;
+}
+
+message ListOutstandingSetupsResponse {
+  repeated WorktreeSetup setups = 1;
+}
+
+message GetWorktreeSetupRequest {
+  string repository = 1;
+  string directory_path = 2;
+}
+
+message GetWorktreeSetupResponse {
+  WorktreeSetup setup = 1;
+}
+
+message RecordSetupResultRequest {
+  string repository = 1;
+  string directory_path = 2;
+  optional string error = 3;
+}
+
+message RecordSetupResultResponse {}
 
 message ListWorktreesRequest {
   string repository = 1;
@@ -434,10 +491,8 @@ message AddWorktreeResponse {
   // True when the branch was created for this worktree rather than checked out
   // from an existing remote or local branch.
   bool branch_created = 3;
-  // The setup-step failure, if any. The worktree is created and tracked
-  // regardless (setup failures are surfaced, not fatal); empty on success or
-  // when the repository declares no setup steps.
   string setup_error = 4;
+  SetupState setup_state = 5;
 }
 
 message DeleteWorktreeRequest {

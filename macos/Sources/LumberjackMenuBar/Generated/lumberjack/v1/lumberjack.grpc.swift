@@ -97,6 +97,21 @@ internal protocol Lumberjack_V1_LumberjackServiceClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> UnaryCall<Lumberjack_V1_TrustSetupStepsRequest, Lumberjack_V1_TrustSetupStepsResponse>
 
+  func listOutstandingSetups(
+    _ request: Lumberjack_V1_ListOutstandingSetupsRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Lumberjack_V1_ListOutstandingSetupsRequest, Lumberjack_V1_ListOutstandingSetupsResponse>
+
+  func getWorktreeSetup(
+    _ request: Lumberjack_V1_GetWorktreeSetupRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Lumberjack_V1_GetWorktreeSetupRequest, Lumberjack_V1_GetWorktreeSetupResponse>
+
+  func recordSetupResult(
+    _ request: Lumberjack_V1_RecordSetupResultRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Lumberjack_V1_RecordSetupResultRequest, Lumberjack_V1_RecordSetupResultResponse>
+
   func setAuthorship(
     _ request: Lumberjack_V1_SetAuthorshipRequest,
     callOptions: CallOptions?
@@ -256,7 +271,7 @@ extension Lumberjack_V1_LumberjackServiceClientProtocol {
   /// conventional location sync would use — `lumberjack worktree add BRANCH
   /// [--repository NAME]`. The branch may be new (created off the default
   /// branch), already on the remote, or an existing local branch. The
-  /// repository's setup steps run against the new worktree afterwards.
+  /// repository's setup command runs in the new worktree afterwards.
   ///
   /// - Parameters:
   ///   - request: Request to send to AddWorktree.
@@ -385,10 +400,7 @@ extension Lumberjack_V1_LumberjackServiceClientProtocol {
     )
   }
 
-  /// SetSetupConsent records the local user's consent to run a repository's
-  /// current trusted `.lumberjack.yml` run-command steps. Consent is bound to
-  /// the config's content: a later change to `.lumberjack.yml` makes it
-  /// pending again.
+  /// Unary call to SetSetupConsent
   ///
   /// - Parameters:
   ///   - request: Request to send to SetSetupConsent.
@@ -421,6 +433,60 @@ extension Lumberjack_V1_LumberjackServiceClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeTrustSetupStepsInterceptors() ?? []
+    )
+  }
+
+  /// Unary call to ListOutstandingSetups
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to ListOutstandingSetups.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func listOutstandingSetups(
+    _ request: Lumberjack_V1_ListOutstandingSetupsRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Lumberjack_V1_ListOutstandingSetupsRequest, Lumberjack_V1_ListOutstandingSetupsResponse> {
+    return self.makeUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.listOutstandingSetups.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListOutstandingSetupsInterceptors() ?? []
+    )
+  }
+
+  /// Unary call to GetWorktreeSetup
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to GetWorktreeSetup.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func getWorktreeSetup(
+    _ request: Lumberjack_V1_GetWorktreeSetupRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Lumberjack_V1_GetWorktreeSetupRequest, Lumberjack_V1_GetWorktreeSetupResponse> {
+    return self.makeUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.getWorktreeSetup.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetWorktreeSetupInterceptors() ?? []
+    )
+  }
+
+  /// Unary call to RecordSetupResult
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to RecordSetupResult.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func recordSetupResult(
+    _ request: Lumberjack_V1_RecordSetupResultRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Lumberjack_V1_RecordSetupResultRequest, Lumberjack_V1_RecordSetupResultResponse> {
+    return self.makeUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.recordSetupResult.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRecordSetupResultInterceptors() ?? []
     )
   }
 
@@ -618,6 +684,21 @@ internal protocol Lumberjack_V1_LumberjackServiceAsyncClientProtocol: GRPCClient
     _ request: Lumberjack_V1_TrustSetupStepsRequest,
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Lumberjack_V1_TrustSetupStepsRequest, Lumberjack_V1_TrustSetupStepsResponse>
+
+  func makeListOutstandingSetupsCall(
+    _ request: Lumberjack_V1_ListOutstandingSetupsRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Lumberjack_V1_ListOutstandingSetupsRequest, Lumberjack_V1_ListOutstandingSetupsResponse>
+
+  func makeGetWorktreeSetupCall(
+    _ request: Lumberjack_V1_GetWorktreeSetupRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Lumberjack_V1_GetWorktreeSetupRequest, Lumberjack_V1_GetWorktreeSetupResponse>
+
+  func makeRecordSetupResultCall(
+    _ request: Lumberjack_V1_RecordSetupResultRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Lumberjack_V1_RecordSetupResultRequest, Lumberjack_V1_RecordSetupResultResponse>
 
   func makeSetAuthorshipCall(
     _ request: Lumberjack_V1_SetAuthorshipRequest,
@@ -822,6 +903,42 @@ extension Lumberjack_V1_LumberjackServiceAsyncClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeTrustSetupStepsInterceptors() ?? []
+    )
+  }
+
+  internal func makeListOutstandingSetupsCall(
+    _ request: Lumberjack_V1_ListOutstandingSetupsRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Lumberjack_V1_ListOutstandingSetupsRequest, Lumberjack_V1_ListOutstandingSetupsResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.listOutstandingSetups.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListOutstandingSetupsInterceptors() ?? []
+    )
+  }
+
+  internal func makeGetWorktreeSetupCall(
+    _ request: Lumberjack_V1_GetWorktreeSetupRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Lumberjack_V1_GetWorktreeSetupRequest, Lumberjack_V1_GetWorktreeSetupResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.getWorktreeSetup.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetWorktreeSetupInterceptors() ?? []
+    )
+  }
+
+  internal func makeRecordSetupResultCall(
+    _ request: Lumberjack_V1_RecordSetupResultRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Lumberjack_V1_RecordSetupResultRequest, Lumberjack_V1_RecordSetupResultResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.recordSetupResult.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRecordSetupResultInterceptors() ?? []
     )
   }
 
@@ -1044,6 +1161,42 @@ extension Lumberjack_V1_LumberjackServiceAsyncClientProtocol {
     )
   }
 
+  internal func listOutstandingSetups(
+    _ request: Lumberjack_V1_ListOutstandingSetupsRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Lumberjack_V1_ListOutstandingSetupsResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.listOutstandingSetups.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListOutstandingSetupsInterceptors() ?? []
+    )
+  }
+
+  internal func getWorktreeSetup(
+    _ request: Lumberjack_V1_GetWorktreeSetupRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Lumberjack_V1_GetWorktreeSetupResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.getWorktreeSetup.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetWorktreeSetupInterceptors() ?? []
+    )
+  }
+
+  internal func recordSetupResult(
+    _ request: Lumberjack_V1_RecordSetupResultRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Lumberjack_V1_RecordSetupResultResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Lumberjack_V1_LumberjackServiceClientMetadata.Methods.recordSetupResult.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRecordSetupResultInterceptors() ?? []
+    )
+  }
+
   internal func setAuthorship(
     _ request: Lumberjack_V1_SetAuthorshipRequest,
     callOptions: CallOptions? = nil
@@ -1145,6 +1298,15 @@ internal protocol Lumberjack_V1_LumberjackServiceClientInterceptorFactoryProtoco
   /// - Returns: Interceptors to use when invoking 'trustSetupSteps'.
   func makeTrustSetupStepsInterceptors() -> [ClientInterceptor<Lumberjack_V1_TrustSetupStepsRequest, Lumberjack_V1_TrustSetupStepsResponse>]
 
+  /// - Returns: Interceptors to use when invoking 'listOutstandingSetups'.
+  func makeListOutstandingSetupsInterceptors() -> [ClientInterceptor<Lumberjack_V1_ListOutstandingSetupsRequest, Lumberjack_V1_ListOutstandingSetupsResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'getWorktreeSetup'.
+  func makeGetWorktreeSetupInterceptors() -> [ClientInterceptor<Lumberjack_V1_GetWorktreeSetupRequest, Lumberjack_V1_GetWorktreeSetupResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'recordSetupResult'.
+  func makeRecordSetupResultInterceptors() -> [ClientInterceptor<Lumberjack_V1_RecordSetupResultRequest, Lumberjack_V1_RecordSetupResultResponse>]
+
   /// - Returns: Interceptors to use when invoking 'setAuthorship'.
   func makeSetAuthorshipInterceptors() -> [ClientInterceptor<Lumberjack_V1_SetAuthorshipRequest, Lumberjack_V1_SetAuthorshipResponse>]
 
@@ -1175,6 +1337,9 @@ internal enum Lumberjack_V1_LumberjackServiceClientMetadata {
       Lumberjack_V1_LumberjackServiceClientMetadata.Methods.watch,
       Lumberjack_V1_LumberjackServiceClientMetadata.Methods.setSetupConsent,
       Lumberjack_V1_LumberjackServiceClientMetadata.Methods.trustSetupSteps,
+      Lumberjack_V1_LumberjackServiceClientMetadata.Methods.listOutstandingSetups,
+      Lumberjack_V1_LumberjackServiceClientMetadata.Methods.getWorktreeSetup,
+      Lumberjack_V1_LumberjackServiceClientMetadata.Methods.recordSetupResult,
       Lumberjack_V1_LumberjackServiceClientMetadata.Methods.setAuthorship,
       Lumberjack_V1_LumberjackServiceClientMetadata.Methods.markViewed,
       Lumberjack_V1_LumberjackServiceClientMetadata.Methods.setRepository,
@@ -1269,6 +1434,24 @@ internal enum Lumberjack_V1_LumberjackServiceClientMetadata {
     internal static let trustSetupSteps = GRPCMethodDescriptor(
       name: "TrustSetupSteps",
       path: "/lumberjack.v1.LumberjackService/TrustSetupSteps",
+      type: GRPCCallType.unary
+    )
+
+    internal static let listOutstandingSetups = GRPCMethodDescriptor(
+      name: "ListOutstandingSetups",
+      path: "/lumberjack.v1.LumberjackService/ListOutstandingSetups",
+      type: GRPCCallType.unary
+    )
+
+    internal static let getWorktreeSetup = GRPCMethodDescriptor(
+      name: "GetWorktreeSetup",
+      path: "/lumberjack.v1.LumberjackService/GetWorktreeSetup",
+      type: GRPCCallType.unary
+    )
+
+    internal static let recordSetupResult = GRPCMethodDescriptor(
+      name: "RecordSetupResult",
+      path: "/lumberjack.v1.LumberjackService/RecordSetupResult",
       type: GRPCCallType.unary
     )
 

@@ -2,7 +2,10 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
+	"os"
 	"slices"
 
 	"github.com/ceilingfish/lumberjack/internal/database/schema"
@@ -10,171 +13,325 @@ import (
 	"github.com/ceilingfish/lumberjack/internal/worktree"
 )
 
-// runSetupSteps runs repo's trusted `.lumberjack.yml` setup steps against the
-// worktree at dir, recording the failing step — or the reason no steps ran at
-// all — on the worktree row so it surfaces on its reconciliation status. It never returns an error: per the
-// feature's fail-fast-but-keep design, a setup failure does not fail the clone
-// or the sync, it is only surfaced. The recorded failure is returned (empty on
-// success) so a caller driving one worktree — `worktree add` — can report it
-// inline instead of waiting for a later status read.
-//
-// preserveExisting must be set when dir is a directory Lumberjack did not
-// create, so copy-file steps cannot destroy the user's own files (see
-// setup.Options.PreserveExisting).
-func (s *Service) runSetupSteps(
-	ctx context.Context, repo *schema.Repository, dir string, worktreeID int64,
-	preserveExisting bool,
-) string {
-	cfg, raw, err := s.loadSetupConfig(ctx, repo)
+type SetupPlan struct {
+	Kind           setup.Kind
+	Command        string
+	OtherCommand   string
+	Checksum       string
+	ConfigPath     string
+	MainCommand    string
+	MainConfigPath string
+	Trusted        bool
+}
+
+type WorktreeSetup struct {
+	Worktree schema.Worktree
+	Plan     SetupPlan
+}
+
+func setupKind(origin schema.Origin) setup.Kind {
+	if origin == schema.OriginSynced {
+		return setup.Remote
+	}
+	return setup.Local
+}
+
+func setupOutstanding(wt *schema.Worktree) bool {
+	return wt.SetupState == schema.SetupPending || wt.SetupState == schema.SetupUntrusted
+}
+
+func (s *Service) planSetup(ctx context.Context, repo *schema.Repository, wt *schema.Worktree) (SetupPlan, error) {
+	kind := setupKind(wt.Origin)
+	plan := SetupPlan{Kind: kind, Trusted: true}
+
+	checkout, checkoutErr := setup.Load(repo.LocalPath)
+	governing, err := setup.Load(wt.DirectoryPath)
+	if err == nil && governing == nil {
+		governing, err = checkout, checkoutErr
+	}
 	if err != nil {
-		msg := fmt.Sprintf("loading %s: %v", setup.ConfigFileName, err)
-		s.recordSetupError(ctx, worktreeID, &msg)
-		return msg
+		return plan, err
 	}
-	if cfg == nil || len(cfg.Steps) == 0 {
-		s.recordSetupError(ctx, worktreeID, nil)
-		return ""
-	}
-
-	consented := false
-	if cfg.HasRunCommands() {
-		trusted, err := s.db.TrustedSetupChecksums(ctx, repo.ID)
-		if err != nil {
-			msg := fmt.Sprintf("reading trusted %s checksums: %v", setup.ConfigFileName, err)
-			s.recordSetupError(ctx, worktreeID, &msg)
-			return msg
+	trunk, trunkPath, trunkErr := s.defaultBranchConfig(ctx, repo)
+	if governing == nil {
+		if trunkErr != nil {
+			return plan, trunkErr
 		}
-		consented = slices.Contains(trusted, setup.Fingerprint(raw))
+		governing = trunk
+	}
+	if governing == nil {
+		return plan, nil
 	}
 
-	failedStep, runErr := setup.Run(ctx, cfg, setup.Options{
-		MainCheckout:     repo.LocalPath,
-		WorktreeDir:      dir,
-		Consented:        consented,
-		PreserveExisting: preserveExisting,
+	plan.Command = governing.Config.Command(kind)
+	plan.Checksum = governing.Checksum
+	plan.ConfigPath = governing.Path
+	plan.MainConfigPath = trunkPath
+	if plan.Command == "" {
+		return plan, nil
+	}
+	var trunkOther string
+	if trunk != nil {
+		plan.MainCommand = trunk.Config.Command(kind)
+		trunkOther = trunk.Config.Command(kind.Other())
+	}
+	if other := governing.Config.Command(kind.Other()); other != plan.Command && other != trunkOther {
+		plan.OtherCommand = other
+	}
+
+	if plan.Command == plan.MainCommand {
+		return plan, nil
+	}
+	if kind == setup.Local && checkout != nil && checkout.Config.Local == plan.Command {
+		return plan, nil
+	}
+	trusted, err := s.db.TrustedSetupChecksums(ctx, repo.ID)
+	if err != nil {
+		return plan, err
+	}
+	plan.Trusted = slices.Contains(trusted, plan.Checksum)
+	if !plan.Trusted && trunkErr != nil && !errors.Is(trunkErr, setup.ErrInvalid) {
+		return plan, trunkErr
+	}
+	return plan, nil
+}
+
+func (s *Service) defaultBranchConfig(ctx context.Context, repo *schema.Repository) (*setup.File, string, error) {
+	branch, err := s.git.DefaultBranch(ctx, repo.LocalPath, repo.DefaultRemote)
+	if err != nil {
+		return nil, "", fmt.Errorf("determining default branch: %w", err)
+	}
+	ref := repo.DefaultRemote + "/" + branch
+	path := ref + ":" + setup.ConfigFileName
+	data, found, err := s.git.ShowFile(ctx, repo.LocalPath, ref, setup.ConfigFileName)
+	if err != nil {
+		return nil, path, fmt.Errorf("reading %s: %w", path, err)
+	}
+	if !found {
+		return nil, path, nil
+	}
+	file, err := setup.NewFile(path, data)
+	return file, path, err
+}
+
+func (s *Service) runSetup(ctx context.Context, repo *schema.Repository, wt *schema.Worktree) {
+	plan, err := s.planSetup(ctx, repo, wt)
+	switch {
+	case errors.Is(err, setup.ErrInvalid):
+		s.recordSetup(ctx, wt, schema.SetupFailed, err)
+		return
+	case err != nil:
+		s.recordSetup(ctx, wt, schema.SetupPending, err)
+		return
+	case plan.Command == "":
+		s.recordSetup(ctx, wt, schema.SetupSucceeded, nil)
+		return
+	case !plan.Trusted:
+		s.recordSetup(ctx, wt, schema.SetupUntrusted, nil)
+		return
+	}
+
+	if !s.recordSetup(ctx, wt, schema.SetupPending, nil) {
+		return
+	}
+	err = setup.Run(ctx, plan.Command, setup.Options{
+		RepositoryPath: repo.LocalPath, WorktreePath: wt.DirectoryPath,
 	})
-	if runErr != nil {
-		msg := fmt.Sprintf("%s failed: %v", failedStep, runErr)
-		s.recordSetupError(ctx, worktreeID, &msg)
-		return msg
+	switch {
+	case err == nil:
+		s.recordSetup(ctx, wt, schema.SetupSucceeded, nil)
+	case ctx.Err() == nil:
+		s.recordSetup(ctx, wt, schema.SetupFailed, fmt.Errorf("%s command failed: %w", plan.Kind, err))
 	}
-	// Clear any stale failure from a previous attempt at this directory.
-	s.recordSetupError(ctx, worktreeID, nil)
-	return ""
 }
 
-// recordSetupError stores (or clears) a worktree's setup failure. It logs
-// nothing on its own failure — this is best-effort bookkeeping, not something
-// that should fail the sync it is called from.
-func (s *Service) recordSetupError(ctx context.Context, worktreeID int64, msg *string) {
-	_ = s.db.SetWorktreeSetupError(ctx, worktreeID, msg)
+func (s *Service) recordSetup(ctx context.Context, wt *schema.Worktree, state schema.SetupState, cause error) bool {
+	wt.SetupState, wt.SetupError = state, nil
+	if cause != nil {
+		reason := cause.Error()
+		wt.SetupError = &reason
+	}
+	if err := s.db.SetWorktreeSetup(context.WithoutCancel(ctx), wt.ID, state, wt.SetupError); err != nil {
+		log.Printf("setup: %s: recording %s: %v", wt.DirectoryPath, state, err)
+		return false
+	}
+	return true
 }
 
-// applySetupError folds a persisted setup failure into a live reconciliation
-// Status, so it surfaces through the same reconciliation-note/status field
-// the CLI already renders. A setup failure always needs attention, regardless
-// of the worktree's git-derived state.
-func applySetupError(st *worktree.Status, setupErr *string) {
-	if setupErr == nil || *setupErr == "" {
+func (s *Service) runOutstandingSetups(ctx context.Context, repo *schema.Repository) error {
+	stored, err := s.db.ListWorktrees(ctx, repo.ID)
+	if err != nil {
+		return err
+	}
+	for i := range stored {
+		wt := &stored[i]
+		if !setupOutstanding(wt) {
+			continue
+		}
+		if missing, _, err := worktree.Missing(wt.DirectoryPath); missing || err != nil {
+			continue
+		}
+		s.runSetup(ctx, repo, wt)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func applySetupError(st *worktree.Status, wt *schema.Worktree) {
+	if wt.SetupState != schema.SetupFailed || wt.SetupError == nil {
 		return
 	}
 	st.NeedsReconciliation = true
 	if st.Note == "" {
-		st.Note = "setup: " + *setupErr
+		st.Note = "setup: " + *wt.SetupError
 		return
 	}
-	st.Note += "; setup: " + *setupErr
+	st.Note += "; setup: " + *wt.SetupError
 }
 
-// loadSetupConfig reads and parses the `.lumberjack.yml` governing repo. The
-// main checkout's own file wins when it has one — it is the user's working
-// tree, so steps they are still iterating on run without having to push them
-// first — and the repository's trusted default-branch tip is the fallback.
-// Neither source is ever the branch being cloned, so a PR author cannot use
-// this to run arbitrary code on the user's machine; run-commands from either
-// source still need the local user's consent. It returns (nil, nil, nil) when
-// there is no config in either place.
-func (s *Service) loadSetupConfig(ctx context.Context, repo *schema.Repository) (*setup.Config, []byte, error) {
-	if local, err := setup.Resolve(repo.LocalPath); err == nil && local.ConfigPath != "" {
-		return local.Config, local.Raw, nil
-	}
-	ref, err := s.trustedRef(ctx, repo)
+func (s *Service) OutstandingSetups(ctx context.Context, repo *schema.Repository) ([]WorktreeSetup, error) {
+	stored, err := s.db.ListWorktrees(ctx, repo.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	data, found, err := s.git.ShowFile(ctx, repo.LocalPath, ref, setup.ConfigFileName)
-	if err != nil {
-		return nil, nil, fmt.Errorf("reading %s from %s: %w", setup.ConfigFileName, ref, err)
+	var out []WorktreeSetup
+	for i := range stored {
+		wt := &stored[i]
+		if wt.SetupState == schema.SetupSucceeded {
+			continue
+		}
+		ws := WorktreeSetup{Worktree: *wt}
+		if wt.SetupState == schema.SetupUntrusted {
+			if plan, err := s.planSetup(ctx, repo, wt); err == nil {
+				ws.Plan = plan
+			}
+		}
+		out = append(out, ws)
 	}
-	if !found {
-		return nil, nil, nil
-	}
-	cfg, err := setup.Parse(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	return cfg, data, nil
+	return out, nil
 }
 
-// trustedRef is the remote-tracking ref `.lumberjack.yml` is trusted from:
-// repo's default remote's default-branch tip.
-func (s *Service) trustedRef(ctx context.Context, repo *schema.Repository) (string, error) {
-	branch, err := s.git.DefaultBranch(ctx, repo.LocalPath, repo.DefaultRemote)
+func (s *Service) WorktreeSetup(ctx context.Context, repo *schema.Repository, dir string) (WorktreeSetup, error) {
+	wt, _, err := s.worktreeAt(ctx, repo, dir)
 	if err != nil {
-		return "", fmt.Errorf("determining default branch: %w", err)
+		return WorktreeSetup{}, err
 	}
-	return repo.DefaultRemote + "/" + branch, nil
+	plan, err := s.planSetup(ctx, repo, wt)
+	return WorktreeSetup{Worktree: *wt, Plan: plan}, err
 }
 
-type SetupSteps struct {
-	IsDefined        bool
-	TrustedChecksums []string
-	CurrentChecksum  string
-	IsTrusted        bool
-	Steps            []string
+func (s *Service) worktreeAt(ctx context.Context, repo *schema.Repository, dir string) (wt *schema.Worktree, tracked bool, err error) {
+	stored, err := s.db.ListWorktrees(ctx, repo.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range stored {
+		if sameDirectory(stored[i].DirectoryPath, dir) {
+			return &stored[i], true, nil
+		}
+	}
+	return &schema.Worktree{RepositoryID: repo.ID, DirectoryPath: dir, Origin: schema.OriginLocal}, false, nil
 }
 
-func (s *Service) GetSetupSteps(ctx context.Context, repo *schema.Repository) (SetupSteps, error) {
-	cfg, raw, err := s.loadSetupConfig(ctx, repo)
-	if err != nil {
-		return SetupSteps{}, err
+func sameDirectory(a, b string) bool {
+	if a == b {
+		return true
 	}
-	trusted, err := s.db.TrustedSetupChecksums(ctx, repo.ID)
-	if err != nil {
-		return SetupSteps{}, err
-	}
-	steps := SetupSteps{TrustedChecksums: trusted}
-	if cfg == nil {
-		steps.IsTrusted = true
-		return steps, nil
-	}
-	steps.IsDefined = true
-	steps.CurrentChecksum = setup.Fingerprint(raw)
-	steps.Steps = cfg.RunCommands()
-	steps.IsTrusted = slices.Contains(trusted, steps.CurrentChecksum)
-	return steps, nil
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	return aerr == nil && berr == nil && os.SameFile(ai, bi)
 }
 
 func (s *Service) TrustSetupSteps(ctx context.Context, repo *schema.Repository, checksum string) error {
-	return s.db.TrustSetupSteps(ctx, repo.ID, checksum)
+	defer s.lockRepository(repo.ID)()
+
+	if err := s.db.TrustSetupSteps(ctx, repo.ID, checksum); err != nil {
+		return err
+	}
+	affected, err := s.setupsWithChecksum(ctx, repo, checksum)
+	if err != nil {
+		return err
+	}
+	for i := range affected {
+		s.recordSetup(ctx, &affected[i], schema.SetupPending, nil)
+	}
+	return nil
 }
 
 func (s *Service) SetSetupConsent(
-	ctx context.Context, repo *schema.Repository, checksum string,
-) (bool, error) {
-	_, raw, err := s.loadSetupConfig(ctx, repo)
+	ctx context.Context, repo *schema.Repository, checksum, callerDir string,
+) (ran []WorktreeSetup, accepted bool, err error) {
+	defer s.lockRepository(repo.ID)()
+
+	affected, err := s.setupsWithChecksum(ctx, repo, checksum)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	current := ""
-	if raw != nil {
-		current = setup.Fingerprint(raw)
+	accepted = len(affected) > 0
+	if callerDir != "" {
+		caller, err := s.WorktreeSetup(ctx, repo, callerDir)
+		if err != nil {
+			return nil, false, err
+		}
+		accepted = caller.Plan.Command != "" && caller.Plan.Checksum == checksum
+		affected = slices.DeleteFunc(affected, func(wt schema.Worktree) bool {
+			return wt.ID == caller.Worktree.ID
+		})
 	}
-	if checksum != current || current == "" {
-		return false, nil
+	if !accepted {
+		return nil, false, nil
 	}
-	if err := s.db.TrustSetupSteps(ctx, repo.ID, current); err != nil {
-		return false, err
+	if err := s.db.TrustSetupSteps(ctx, repo.ID, checksum); err != nil {
+		return nil, false, err
 	}
-	return true, nil
+	for i := range affected {
+		wt := &affected[i]
+		s.runSetup(ctx, repo, wt)
+		s.publishSetup(repo, wt)
+		ran = append(ran, WorktreeSetup{Worktree: *wt})
+	}
+	return ran, true, nil
+}
+
+func (s *Service) setupsWithChecksum(ctx context.Context, repo *schema.Repository, checksum string) ([]schema.Worktree, error) {
+	stored, err := s.db.ListWorktrees(ctx, repo.ID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(stored, func(wt schema.Worktree) bool {
+		if !setupOutstanding(&wt) {
+			return true
+		}
+		plan, err := s.planSetup(ctx, repo, &wt)
+		return err != nil || plan.Command == "" || plan.Checksum != checksum
+	}), nil
+}
+
+func (s *Service) RecordSetupResult(ctx context.Context, repo *schema.Repository, dir string, failure *string) error {
+	defer s.lockRepository(repo.ID)()
+
+	wt, tracked, err := s.worktreeAt(ctx, repo, dir)
+	if err != nil || !tracked {
+		return err
+	}
+	state := schema.SetupSucceeded
+	if failure != nil {
+		state = schema.SetupFailed
+	}
+	if err := s.db.SetWorktreeSetup(ctx, wt.ID, state, failure); err != nil {
+		return err
+	}
+	wt.SetupState, wt.SetupError = state, failure
+	s.publishSetup(repo, wt)
+	return nil
+}
+
+func (s *Service) publishSetup(repo *schema.Repository, wt *schema.Worktree) {
+	s.events.Publish(Event{Type: EventWorktreeChanged, Repository: repo, Change: &WorktreeChange{
+		Branch: wt.BranchName, PRNumber: wt.GithubPRNumber, Action: ActionUpdated,
+		DirectoryPath: wt.DirectoryPath, LastSyncedAt: wt.LastSyncedAt,
+		Detail: "setup " + string(wt.SetupState),
+	}})
 }

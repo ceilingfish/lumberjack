@@ -19,16 +19,14 @@ type AddResult struct {
 	// BranchCreated is true when the branch did not exist on the remote or
 	// locally and was created off the default branch for this worktree.
 	BranchCreated bool
-	// SetupError is the setup step that failed, or the reason no steps ran, if
-	// either applies. The worktree is created and tracked regardless — setup
-	// problems are surfaced, not fatal (see runSetupSteps).
-	SetupError string
+	SetupState    schema.SetupState
+	SetupError    string
 }
 
 // AddWorktree creates a worktree for branch in repo's conventional location
 // (the same parentDir/<prefix>-<slug> path sync uses) and records it as
 // tracked, with no PR attached — sync links one later if a PR opens for the
-// branch. It then runs the repository's setup steps against the new worktree.
+// branch. It then runs the repository's setup command in the new worktree.
 //
 // The branch need not exist yet: an existing remote branch is checked out
 // tracking it, an existing local branch is checked out as-is, and otherwise a
@@ -78,7 +76,7 @@ func (s *Service) addWorktreeLocked(ctx context.Context, repo *schema.Repository
 		return AddResult{}, fmt.Errorf("recording worktree for %s: %w", branch, err)
 	}
 
-	setupErr := s.runSetupSteps(ctx, repo, dir, row.ID, false /* preserveExisting */)
+	s.runSetup(ctx, repo, row)
 	s.events.Publish(Event{
 		Type: EventWorktreeChanged, Repository: repo,
 		Change: &WorktreeChange{
@@ -86,7 +84,11 @@ func (s *Service) addWorktreeLocked(ctx context.Context, repo *schema.Repository
 			DirectoryPath: dir, Detail: "added by request",
 		},
 	})
-	return AddResult{DirectoryPath: dir, Branch: branch, BranchCreated: created, SetupError: setupErr}, nil
+	res := AddResult{DirectoryPath: dir, Branch: branch, BranchCreated: created, SetupState: row.SetupState}
+	if row.SetupError != nil {
+		res.SetupError = *row.SetupError
+	}
+	return res, nil
 }
 
 // addWorktreeDir creates the worktree on disk, reporting whether the branch had

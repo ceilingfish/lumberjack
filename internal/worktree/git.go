@@ -233,7 +233,7 @@ func (g *Git) RemoveWorktree(ctx context.Context, repoPath, dir string, force bo
 }
 
 // DefaultBranch returns the short name of remote's default branch (e.g.
-// "main"), used to read the trusted setup-steps config from the base branch
+// "main"), used to read the setup config from the base branch
 // rather than whatever branch a worktree is being cloned for. It relies on
 // the local `refs/remotes/<remote>/HEAD` symbolic ref, set by `git clone` and
 // by `git remote set-head`; if it is missing (e.g. the checkout predates

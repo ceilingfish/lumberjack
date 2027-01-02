@@ -71,6 +71,8 @@ type fakeGit struct {
 	lockErr   map[string]error
 	unlockErr map[string]error
 
+	onAdd func(dir string)
+
 	remoteSHAs   map[string]string
 	remoteSHAErr error
 }
@@ -146,7 +148,13 @@ func (f *fakeGit) AddWorktree(_ context.Context, _, dir, _, branch string) error
 		return err
 	}
 	f.branches[dir] = branch
-	return mkWorktreeDir(dir)
+	if err := mkWorktreeDir(dir); err != nil {
+		return err
+	}
+	if f.onAdd != nil {
+		f.onAdd(dir)
+	}
+	return nil
 }
 
 // AddWorktreeNewBranch records the base each new branch was created from so

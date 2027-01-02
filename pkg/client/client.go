@@ -162,14 +162,45 @@ func (c *Client) MarkViewed(ctx context.Context, ref string, authorship lumberja
 	return mapError(err)
 }
 
-func (c *Client) SetSetupConsent(ctx context.Context, ref, checksum string) (*lumberjackv1.Repository, bool, error) {
+func (c *Client) SetSetupConsent(ctx context.Context, ref, checksum, callerDirectory string) (*lumberjackv1.SetSetupConsentResponse, error) {
 	resp, err := c.svc.SetSetupConsent(ctx, &lumberjackv1.SetSetupConsentRequest{
-		Repository: ref, Checksum: checksum,
+		Repository: ref, Checksum: checksum, DirectoryPath: callerDirectory,
 	})
 	if err != nil {
-		return nil, false, mapError(err)
+		return nil, mapError(err)
 	}
-	return resp.GetRepository(), resp.GetAccepted(), nil
+	return resp, nil
+}
+
+func (c *Client) ListOutstandingSetups(ctx context.Context, ref string) ([]*lumberjackv1.WorktreeSetup, error) {
+	resp, err := c.svc.ListOutstandingSetups(ctx, &lumberjackv1.ListOutstandingSetupsRequest{Repository: ref})
+	if status.Code(err) == codes.Unimplemented {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return resp.GetSetups(), nil
+}
+
+func (c *Client) GetWorktreeSetup(ctx context.Context, ref, directory string) (*lumberjackv1.WorktreeSetup, error) {
+	resp, err := c.svc.GetWorktreeSetup(ctx, &lumberjackv1.GetWorktreeSetupRequest{
+		Repository: ref, DirectoryPath: directory,
+	})
+	if err != nil {
+		return nil, mapError(err)
+	}
+	return resp.GetSetup(), nil
+}
+
+func (c *Client) RecordSetupResult(ctx context.Context, ref, directory string, failure error) error {
+	req := &lumberjackv1.RecordSetupResultRequest{Repository: ref, DirectoryPath: directory}
+	if failure != nil {
+		reason := failure.Error()
+		req.Error = &reason
+	}
+	_, err := c.svc.RecordSetupResult(ctx, req)
+	return mapError(err)
 }
 
 func (c *Client) TrustSetupSteps(ctx context.Context, ref, checksum string) (*lumberjackv1.Repository, error) {
@@ -192,7 +223,7 @@ func (c *Client) ListWorktrees(ctx context.Context, ref string) ([]*lumberjackv1
 }
 
 // AddWorktree creates a worktree for branch in the repository resolved by ref,
-// in the conventional location, and runs its setup steps. The response reports
+// in the conventional location, and runs its setup command. The response reports
 // where it landed, whether the branch was created, and any setup failure (which
 // does not fail the call).
 func (c *Client) AddWorktree(ctx context.Context, ref, branch string) (*lumberjackv1.AddWorktreeResponse, error) {

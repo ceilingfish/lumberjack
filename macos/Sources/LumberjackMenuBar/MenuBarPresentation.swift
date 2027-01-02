@@ -9,6 +9,11 @@ enum WorktreeStatus {
     case syncing
 }
 
+struct SetupWarning: Equatable {
+    let label: String
+    let reason: String
+}
+
 enum MenuBarPresentation {
     static func statusMessage(_ connection: ConnectionState) -> (text: String, symbol: String) {
         switch connection {
@@ -72,6 +77,28 @@ enum MenuBarPresentation {
         }
         guard worktree.hasLastSyncedAt else { return nil }
         return "Synced \(relative(date(from: worktree.lastSyncedAt)))"
+    }
+
+    static func setupWarning(_ worktree: Lumberjack_V1_Worktree) -> SetupWarning? {
+        switch worktree.setupState {
+        case .pending:
+            let cause = worktree.setupError.isEmpty ? "" : ": \(worktree.setupError)"
+            return SetupWarning(
+                label: "Setup not run",
+                reason: "Setup has not run\(cause). Run `lumberjack setup-steps run` in the worktree.")
+        case .untrusted:
+            return SetupWarning(
+                label: "Setup untrusted",
+                reason:
+                    "The setup command differs from the main branch's. Run `lumberjack sync` to review the command.")
+        case .failed:
+            return SetupWarning(
+                label: "Setup failed",
+                reason:
+                    "Setup failed: \(worktree.setupError). Run `lumberjack setup-steps run` in the worktree.")
+        case .succeeded, .unspecified, .UNRECOGNIZED:
+            return nil
+        }
     }
 
     static func prURL(repository: Lumberjack_V1_Repository?, worktree: Lumberjack_V1_Worktree) -> URL? {

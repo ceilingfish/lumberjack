@@ -142,155 +142,130 @@ func TestServerListAndGetRepository(t *testing.T) {
 	}
 }
 
-const setupConfigYAML = `
-steps:
-  - type: run-command
-    run_command:
-      command: echo hi
-`
-
-func TestServerGetRepositorySetupSteps(t *testing.T) {
+func TestServerSetupReview(t *testing.T) {
 	h := newHarness(t)
 	srv := newServer(h)
-	h.repo(t)
-	h.git.configFiles = map[string][]byte{"origin/main:.lumberjack.yml": []byte(setupConfigYAML)}
+	repo := h.repo(t)
+	ctx := context.Background()
+	dir := prWorktree(t, h, repo, remoteMarker)
+	checksum := setup.Fingerprint([]byte(remoteMarker))
 
-	resp, err := srv.GetRepository(context.Background(), &lumberjackv1.GetRepositoryRequest{Repository: "n"})
-	if err != nil {
-		t.Fatalf("GetRepository: %v", err)
+	list, err := srv.ListOutstandingSetups(ctx, &lumberjackv1.ListOutstandingSetupsRequest{})
+	if err != nil || len(list.GetSetups()) != 1 {
+		t.Fatalf("ListOutstandingSetups = %v, %v", list, err)
 	}
-	steps := resp.GetRepository().GetSetupSteps()
-	if !steps.GetIsDefined() {
-		t.Error("expected is_defined=true")
+	got := list.GetSetups()[0]
+	if got.GetState() != lumberjackv1.SetupState_SETUP_STATE_UNTRUSTED || got.GetChecksum() != checksum ||
+		got.GetSetupKey() != "remote" || got.GetRepositoryPath() != repo.LocalPath || got.GetTrusted() {
+		t.Errorf("setup = %+v", got)
 	}
-	if steps.GetIsTrusted() {
-		t.Error("expected is_trusted=false before consent")
+	detail, err := srv.GetRepository(ctx, &lumberjackv1.GetRepositoryRequest{Repository: "n"})
+	if err != nil || len(detail.GetRepository().GetOutstandingSetups()) != 1 {
+		t.Errorf("GetRepository = %v, %v, want the outstanding setup", detail, err)
 	}
-	if len(steps.GetTrustedChecksums()) != 0 {
-		t.Errorf("TrustedChecksums = %v, want empty before consent", steps.GetTrustedChecksums())
+	one, err := srv.GetWorktreeSetup(ctx, &lumberjackv1.GetWorktreeSetupRequest{Repository: "n", DirectoryPath: dir})
+	if err != nil || one.GetSetup().GetCommand() != "echo remote >> ran" {
+		t.Errorf("GetWorktreeSetup = %v, %v", one, err)
 	}
-	if want := setup.Fingerprint([]byte(setupConfigYAML)); steps.GetCurrentChecksum() != want {
-		t.Errorf("CurrentChecksum = %q, want %q", steps.GetCurrentChecksum(), want)
-	}
-	if len(steps.GetSteps()) != 1 || steps.GetSteps()[0] != "echo hi" {
-		t.Errorf("Steps = %v", steps.GetSteps())
-	}
-}
 
-func TestServerGetRepositorySetupStepsUndefined(t *testing.T) {
-	h := newHarness(t)
-	srv := newServer(h)
-	h.repo(t)
+	resp, err := srv.SetSetupConsent(ctx, &lumberjackv1.SetSetupConsentRequest{Repository: "n", Checksum: checksum})
+	if err != nil || !resp.GetAccepted() || len(resp.GetSetups()) != 1 ||
+		resp.GetSetups()[0].GetState() != lumberjackv1.SetupState_SETUP_STATE_SUCCEEDED {
+		t.Fatalf("SetSetupConsent = %v, %v", resp, err)
+	}
 
-	resp, err := srv.GetRepository(context.Background(), &lumberjackv1.GetRepositoryRequest{Repository: "n"})
-	if err != nil {
-		t.Fatalf("GetRepository: %v", err)
+	reason := "exit status 1"
+	if _, err := srv.RecordSetupResult(ctx, &lumberjackv1.RecordSetupResultRequest{
+		Repository: "n", DirectoryPath: dir, Error: &reason,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	steps := resp.GetRepository().GetSetupSteps()
-	if steps.GetIsDefined() || steps.GetCurrentChecksum() != "" {
-		t.Errorf("steps = %+v, want undefined for a repo with no config", steps)
+	wts, err := srv.ListWorktrees(ctx, &lumberjackv1.ListWorktreesRequest{Repository: "n"})
+	if err != nil || len(wts.GetWorktrees()) != 1 {
+		t.Fatalf("ListWorktrees = %v, %v", wts, err)
 	}
-	if !steps.GetIsTrusted() {
-		t.Error("nothing to run must count as trusted")
+	wt := wts.GetWorktrees()[0]
+	if wt.GetSetupState() != lumberjackv1.SetupState_SETUP_STATE_FAILED || wt.GetSetupError() != reason {
+		t.Errorf("worktree setup = %v (%s)", wt.GetSetupState(), wt.GetSetupError())
 	}
-}
-
-func TestServerSetSetupConsent(t *testing.T) {
-	h := newHarness(t)
-	srv := newServer(h)
-	h.repo(t)
-	h.git.configFiles = map[string][]byte{"origin/main:.lumberjack.yml": []byte(setupConfigYAML)}
-
-	resp, err := srv.SetSetupConsent(context.Background(), &lumberjackv1.SetSetupConsentRequest{
-		Repository: "n", Checksum: setup.Fingerprint([]byte(setupConfigYAML)),
-	})
-	if err != nil {
-		t.Fatalf("SetSetupConsent: %v", err)
-	}
-	if !resp.GetAccepted() {
-		t.Fatal("expected the matching checksum to be accepted")
-	}
-	if !resp.GetRepository().GetSetupSteps().GetIsTrusted() {
-		t.Error("expected is_trusted=true after consent")
-	}
-}
-
-func TestServerSetSetupConsentRejectsAStaleChecksum(t *testing.T) {
-	h := newHarness(t)
-	srv := newServer(h)
-	h.repo(t)
-	h.git.configFiles = map[string][]byte{"origin/main:.lumberjack.yml": []byte(setupConfigYAML)}
-
-	resp, err := srv.SetSetupConsent(context.Background(), &lumberjackv1.SetSetupConsentRequest{
-		Repository: "n", Checksum: setup.Fingerprint([]byte("steps: []\n")),
-	})
-	if err != nil {
-		t.Fatalf("SetSetupConsent: %v", err)
-	}
-	if resp.GetAccepted() {
-		t.Fatal("a checksum that is not current must be rejected")
-	}
-	if resp.GetRepository().GetSetupSteps().GetIsTrusted() {
-		t.Error("a rejected consent must not be recorded")
+	list, err = srv.ListOutstandingSetups(ctx, &lumberjackv1.ListOutstandingSetupsRequest{Repository: "n"})
+	if err != nil || list.GetSetups()[0].GetError() != reason {
+		t.Errorf("ListOutstandingSetups = %v, %v", list, err)
 	}
 }
 
 func TestServerTrustSetupSteps(t *testing.T) {
 	h := newHarness(t)
 	srv := newServer(h)
-	h.repo(t)
-	h.git.configFiles = map[string][]byte{"origin/main:.lumberjack.yml": []byte(setupConfigYAML)}
-	local := setup.Fingerprint([]byte("steps: []\n"))
-
-	resp, err := srv.TrustSetupSteps(context.Background(), &lumberjackv1.TrustSetupStepsRequest{
-		Repository: "n", Checksum: local,
-	})
-	if err != nil {
-		t.Fatalf("TrustSetupSteps: %v", err)
-	}
-	steps := resp.GetRepository().GetSetupSteps()
-	if !slices.Contains(steps.GetTrustedChecksums(), local) {
-		t.Errorf("TrustedChecksums = %v, want the trusted checksum", steps.GetTrustedChecksums())
-	}
-	if steps.GetIsTrusted() {
-		t.Error("trusting another config must not make the default branch's trusted")
-	}
-
-	if _, err := srv.TrustSetupSteps(context.Background(), &lumberjackv1.TrustSetupStepsRequest{
-		Repository: "n", Checksum: setup.Fingerprint([]byte(setupConfigYAML)),
-	}); err != nil {
-		t.Fatalf("TrustSetupSteps: %v", err)
-	}
-	got, err := srv.GetRepository(context.Background(), &lumberjackv1.GetRepositoryRequest{Repository: "n"})
-	if err != nil {
+	repo := h.repo(t)
+	if _, err := srv.TrustSetupSteps(context.Background(), &lumberjackv1.TrustSetupStepsRequest{Repository: "n", Checksum: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if !got.GetRepository().GetSetupSteps().GetIsTrusted() {
-		t.Error("expected is_trusted once the default branch's checksum is trusted too")
-	}
-	if len(got.GetRepository().GetSetupSteps().GetTrustedChecksums()) != 2 {
-		t.Error("both trusted checksums must be kept")
+	if trusted, _ := h.db.TrustedSetupChecksums(context.Background(), repo.ID); !slices.Contains(trusted, "x") {
+		t.Errorf("trusted = %v, want the checksum", trusted)
 	}
 }
 
-func TestServerTrustSetupStepsFailures(t *testing.T) {
+func TestServerSetupFailures(t *testing.T) {
 	h := newHarness(t)
 	srv := newServer(h)
-	h.repo(t)
+	repo := h.repo(t)
+	ctx := context.Background()
+	calls := map[string]func(repository, value string) error{
+		"consent": func(r, v string) error {
+			_, err := srv.SetSetupConsent(ctx, &lumberjackv1.SetSetupConsentRequest{Repository: r, Checksum: v, DirectoryPath: v})
+			return err
+		},
+		"trust": func(r, v string) error {
+			_, err := srv.TrustSetupSteps(ctx, &lumberjackv1.TrustSetupStepsRequest{Repository: r, Checksum: v})
+			return err
+		},
+		"get": func(r, v string) error {
+			_, err := srv.GetWorktreeSetup(ctx, &lumberjackv1.GetWorktreeSetupRequest{Repository: r, DirectoryPath: v})
+			return err
+		},
+		"record": func(r, v string) error {
+			_, err := srv.RecordSetupResult(ctx, &lumberjackv1.RecordSetupResultRequest{Repository: r, DirectoryPath: v})
+			return err
+		},
+	}
+	for name, call := range calls {
+		for _, c := range []struct {
+			repository, value string
+			want              codes.Code
+		}{{"", "x", codes.InvalidArgument}, {"n", "", codes.InvalidArgument}, {"nope", "x", codes.NotFound}} {
+			if err := call(c.repository, c.value); status.Code(err) != c.want {
+				t.Errorf("%s(%q, %q): err = %v, want %v", name, c.repository, c.value, err, c.want)
+			}
+		}
+	}
+	if _, err := srv.ListOutstandingSetups(ctx, &lumberjackv1.ListOutstandingSetupsRequest{Repository: "nope"}); status.Code(err) != codes.NotFound {
+		t.Errorf("list: err = %v, want NotFound", err)
+	}
 
-	_, err := srv.TrustSetupSteps(context.Background(), &lumberjackv1.TrustSetupStepsRequest{Repository: "n"})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("empty checksum: expected InvalidArgument, got %v", err)
+	h.setMainConfig("steps: []\n")
+	for _, name := range []string{"get", "consent"} {
+		if err := calls[name]("n", repo.LocalPath); status.Code(err) != codes.FailedPrecondition {
+			t.Errorf("%s with an old config: err = %v, want FailedPrecondition", name, err)
+		}
 	}
-	_, err = srv.TrustSetupSteps(context.Background(), &lumberjackv1.TrustSetupStepsRequest{Checksum: "x"})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("empty repository: expected InvalidArgument, got %v", err)
+	if _, err := h.db.ExecContext(ctx, "DROP TABLE trusted_setup_steps"); err != nil {
+		t.Fatal(err)
 	}
-	_, err = srv.TrustSetupSteps(context.Background(), &lumberjackv1.TrustSetupStepsRequest{
-		Repository: "nope", Checksum: "x",
-	})
-	if status.Code(err) != codes.NotFound {
-		t.Errorf("unknown repo: expected NotFound, got %v", err)
+	if err := calls["trust"]("n", "x"); status.Code(err) != codes.Internal {
+		t.Errorf("trust: err = %v, want Internal", err)
+	}
+	if _, err := h.db.ExecContext(ctx, "DROP TABLE worktrees"); err != nil {
+		t.Fatal(err)
+	}
+	if err := calls["record"]("n", "/x"); status.Code(err) != codes.Internal {
+		t.Errorf("record: err = %v, want Internal", err)
+	}
+	if _, err := srv.ListOutstandingSetups(ctx, &lumberjackv1.ListOutstandingSetupsRequest{}); status.Code(err) != codes.Internal {
+		t.Errorf("list: err = %v, want Internal", err)
+	}
+	if _, err := srv.GetRepository(ctx, &lumberjackv1.GetRepositoryRequest{Repository: "n"}); status.Code(err) != codes.Internal {
+		t.Errorf("GetRepository: err = %v, want Internal", err)
 	}
 }
 
@@ -800,47 +775,6 @@ func TestServerListRepositoriesDatabaseFailureIsInternal(t *testing.T) {
 	_, err := srv.ListRepositories(context.Background(), &lumberjackv1.ListRepositoriesRequest{})
 	if status.Code(err) != codes.Internal {
 		t.Errorf("expected Internal, got %v", err)
-	}
-}
-
-func TestServerListRepositoriesSurvivesUnreadableSetupConfig(t *testing.T) {
-	h := newHarness(t)
-	srv := newServer(h)
-	h.repo(t)
-	h.git.showFileErr = errors.New("fatal: not a valid object name")
-
-	resp, err := srv.ListRepositories(context.Background(), &lumberjackv1.ListRepositoriesRequest{})
-	if err != nil {
-		t.Fatalf("ListRepositories: %v", err)
-	}
-	if len(resp.GetRepositories()) != 1 {
-		t.Fatalf("repositories = %v, want one", resp.GetRepositories())
-	}
-	if resp.GetRepositories()[0].GetSetupSteps() != nil {
-		t.Error("setup steps must be absent when the trusted config could not be read")
-	}
-}
-
-func TestServerSetSetupConsentFailures(t *testing.T) {
-	h := newHarness(t)
-	srv := newServer(h)
-	h.repo(t)
-
-	_, err := srv.SetSetupConsent(context.Background(), &lumberjackv1.SetSetupConsentRequest{})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("empty repository: expected InvalidArgument, got %v", err)
-	}
-	_, err = srv.SetSetupConsent(context.Background(),
-		&lumberjackv1.SetSetupConsentRequest{Repository: "nope"})
-	if status.Code(err) != codes.NotFound {
-		t.Errorf("unknown repo: expected NotFound, got %v", err)
-	}
-
-	h.git.showFileErr = errors.New("fatal: not a valid object name")
-	_, err = srv.SetSetupConsent(context.Background(),
-		&lumberjackv1.SetSetupConsentRequest{Repository: "n"})
-	if status.Code(err) != codes.Internal {
-		t.Errorf("unreadable config: expected Internal, got %v", err)
 	}
 }
 

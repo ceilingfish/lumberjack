@@ -5,13 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/ceilingfish/lumberjack/internal/present"
-	"github.com/ceilingfish/lumberjack/internal/setup"
 	"github.com/ceilingfish/lumberjack/pkg/client"
 	lumberjackv1 "github.com/ceilingfish/lumberjack/pkg/client/lumberjack/v1"
 	"github.com/spf13/cobra"
@@ -227,149 +225,12 @@ func TestOutputFormatWithoutTheFlagRegistered(t *testing.T) {
 	}
 }
 
-func TestLoadWorktreeConfig(t *testing.T) {
-	dir := gitRepo(t)
-	body := "steps:\n  - type: run-command\n    run_command:\n      command: make setup\n"
-	if err := os.WriteFile(filepath.Join(dir, setup.ConfigFileName), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	root, cfg, err := LoadWorktreeConfig()
-	if err != nil {
-		t.Fatalf("LoadWorktreeConfig: %v", err)
-	}
-	if root == "" || cfg == nil {
-		t.Fatalf("root = %q, cfg = %v, want both populated", root, cfg)
-	}
-	if len(cfg.RunCommands()) != 1 {
-		t.Errorf("commands = %v, want the one configured step", cfg.RunCommands())
-	}
-}
-
-func TestLoadWorktreeConfigSurfacesAResolveFailure(t *testing.T) {
-	dir := gitRepo(t)
-	if err := os.WriteFile(filepath.Join(dir, setup.ConfigFileName), []byte("steps: [[[\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, _, err := LoadWorktreeConfig(); err == nil {
-		t.Error("expected the malformed config to surface")
-	}
-}
-
-func TestSetupConsentPending(t *testing.T) {
-	cases := []struct {
-		name string
-		repo *lumberjackv1.Repository
-		want bool
-	}{
-		{"no steps", &lumberjackv1.Repository{}, false},
-		{"steps trusted", &lumberjackv1.Repository{SetupSteps: &lumberjackv1.SetupSteps{Steps: []string{"make"}, IsTrusted: true}}, false},
-		{"steps pending", &lumberjackv1.Repository{SetupSteps: &lumberjackv1.SetupSteps{Steps: []string{"make"}}}, true},
-	}
-	for _, c := range cases {
-		if got := SetupConsentPending(c.repo); got != c.want {
-			t.Errorf("%s: SetupConsentPending = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
-func TestPromptSetupConsentRecordsAYes(t *testing.T) {
-	serve(t, &stub{})
-	var out bytes.Buffer
-	repo := &lumberjackv1.Repository{
-		DirPrefix:  "n",
-		SetupSteps: &lumberjackv1.SetupSteps{Steps: []string{"make setup"}, CurrentChecksum: "c"},
-	}
-	if err := PromptSetupConsent(context.Background(), cmdWith("y\n", &out), dial(t), "n", repo); err != nil {
-		t.Fatalf("PromptSetupConsent: %v", err)
-	}
-	for _, want := range []string{"make setup", "Consent recorded."} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("out = %q, want it to contain %q", out.String(), want)
-		}
-	}
-}
-
-func TestPromptSetupConsentDeclined(t *testing.T) {
-	serve(t, &stub{})
-	var out bytes.Buffer
-	repo := &lumberjackv1.Repository{
-		DirPrefix:  "n",
-		SetupSteps: &lumberjackv1.SetupSteps{Steps: []string{"make setup"}},
-	}
-	if err := PromptSetupConsent(context.Background(), cmdWith("n\n", &out), dial(t), "n", repo); err != nil {
-		t.Fatalf("PromptSetupConsent: %v", err)
-	}
-	if !strings.Contains(out.String(), "Not consented") {
-		t.Errorf("out = %q, want the declined notice", out.String())
-	}
-}
-
-// A .lumberjack.yml that changed while the user was reading it is reported
-// rather than silently recorded against the stale checksum.
-func TestPromptSetupConsentReportsARejectedChecksum(t *testing.T) {
-	serve(t, &stub{sendErr: true})
-	var out bytes.Buffer
-	repo := &lumberjackv1.Repository{
-		DirPrefix:  "n",
-		SetupSteps: &lumberjackv1.SetupSteps{Steps: []string{"make setup"}},
-	}
-	if err := PromptSetupConsent(context.Background(), cmdWith("y\n", &out), dial(t), "n", repo); err != nil {
-		t.Fatalf("PromptSetupConsent: %v", err)
-	}
-	if !strings.Contains(out.String(), "changed while you were reading it") {
-		t.Errorf("out = %q, want the stale-checksum notice", out.String())
-	}
-}
-
-func TestPromptSetupConsentWithNothingPendingDoesNothing(t *testing.T) {
-	var out bytes.Buffer
-	repo := &lumberjackv1.Repository{DirPrefix: "n"}
-	if err := PromptSetupConsent(context.Background(), cmdWith("", &out), nil, "n", repo); err != nil {
-		t.Fatalf("PromptSetupConsent: %v", err)
-	}
-	if out.Len() != 0 {
-		t.Errorf("out = %q, want silence when no consent is pending", out.String())
-	}
-}
-
-func TestPromptSetupConsentSurfacesAFailedRecord(t *testing.T) {
-	serve(t, &stub{consentErr: errors.New("boom")})
-	repo := &lumberjackv1.Repository{
-		DirPrefix:  "n",
-		SetupSteps: &lumberjackv1.SetupSteps{Steps: []string{"make setup"}},
-	}
-	err := PromptSetupConsent(context.Background(), cmdWith("y\n", io.Discard), dial(t), "n", repo)
-	if err == nil {
-		t.Error("expected the failed consent record to surface")
-	}
-}
-
 func TestTerminalHelpersReportNoTerminalUnderGoTest(t *testing.T) {
 	if InteractiveTerminal() {
 		t.Error("InteractiveTerminal = true, want false under `go test`")
 	}
 	if _, _, err := RawTerminal(); !errors.Is(err, ErrNoTerminal) {
 		t.Errorf("RawTerminal err = %v, want ErrNoTerminal", err)
-	}
-}
-
-func TestPromptSetupConsentSurfacesFailedWrites(t *testing.T) {
-	cases := map[string]int{"the preamble": 0, "the command list": 1}
-	for name, succeed := range cases {
-		t.Run(name, func(t *testing.T) {
-			serve(t, &stub{})
-			repo := &lumberjackv1.Repository{
-				DirPrefix:  "n",
-				SetupSteps: &lumberjackv1.SetupSteps{Steps: []string{"make setup"}},
-			}
-			cmd := cmdWith("y\n", &flakyWriter{succeed: succeed})
-			err := PromptSetupConsent(context.Background(), cmd, dial(t), "n", repo)
-			if !errors.Is(err, errWrite) {
-				t.Errorf("err = %v, want the failed write", err)
-			}
-		})
 	}
 }
 

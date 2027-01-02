@@ -55,11 +55,8 @@ type GitOps interface {
 	// so sync can adopt directories checked out by hand instead of failing to
 	// recreate them.
 	ListWorktrees(ctx context.Context, repoPath string) ([]worktree.Ref, error)
-	// DefaultBranch names remote's default branch, so setup steps are always
-	// read from the trusted base branch rather than the branch being cloned.
 	DefaultBranch(ctx context.Context, repoPath, remote string) (string, error)
-	// ShowFile reads path as it exists at ref, for loading the trusted
-	// `.lumberjack.yml` without checking it out. found is false (with a nil
+	// ShowFile reads path as it exists at ref. found is false (with a nil
 	// error) when ref exists but path does not.
 	ShowFile(ctx context.Context, repoPath, ref, path string) (data []byte, found bool, err error)
 	RemoteBranchSHA(ctx context.Context, repoPath, remote, branch string) (string, error)
@@ -301,7 +298,7 @@ func (s *Service) WorktreeViews(ctx context.Context, repo *schema.Repository) ([
 				return fmt.Errorf("reconciling %s: %w", wt.DirectoryPath, rerrs[i])
 			}
 			st := statuses[i]
-			applySetupError(&st, wt.SetupError)
+			applySetupError(&st, &wt)
 			v := WorktreeView{
 				Worktree: wt, Status: st, PROpen: states[i] == worktree.PROpen,
 				Authorship: s.resolveAuthorship(repo, wt, prs, ids),
@@ -421,6 +418,9 @@ func (s *Service) syncRepositoryLocked(ctx context.Context, repo *schema.Reposit
 	s.alignBranches(ctx, repo, openByNum, stored, refs, progress, &errs)
 	removed += s.removeClosed(ctx, repo, openByNum, stored, registered, progress, &errs)
 	s.refreshBranchAuthors(ctx, repo, stored)
+	if serr := s.runOutstandingSetups(ctx, repo); serr != nil {
+		errs = append(errs, serr)
+	}
 
 	err = errors.Join(errs...)
 	return created, removed, err
@@ -640,10 +640,6 @@ func (s *Service) linkWorktree(
 // worktree on branch, without touching git. prNum is the open PR that claimed
 // the branch, or nil for an orphan no PR asks for. It returns true when the row
 // was stored.
-//
-// Adoption is the first time Lumberjack tracks the directory, so — like
-// createWorktree — it runs the repository's setup steps against it. Only this
-// first sync does: later syncs see an already-tracked row and leave it alone.
 func (s *Service) adoptWorktree(
 	ctx context.Context, repo *schema.Repository, prNum *int64, branch string,
 	dir string, progress progressFn, errs *[]error,
@@ -656,11 +652,6 @@ func (s *Service) adoptWorktree(
 		*errs = append(*errs, fmt.Errorf("recording adopted worktree %s: %w", dir, cerr))
 		return false
 	}
-	// Failures are recorded on the row and surfaced via its reconciliation
-	// status; they do not fail the sync, and the worktree is kept. The user
-	// checked this directory out themselves, so copy-file steps must not
-	// overwrite what is already in it.
-	_ = s.runSetupSteps(ctx, repo, dir, row.ID, true /* preserveExisting */)
 	s.emitChange(repo, progress, WorktreeChange{
 		Branch: branch, PRNumber: prNum, Action: ActionAdopted, DirectoryPath: dir,
 	})
@@ -690,11 +681,6 @@ func (s *Service) createWorktree(
 		_ = s.git.RemoveWorktree(ctx, repo.LocalPath, dir, true)
 		return "", false
 	}
-	// Run the repository's `.lumberjack.yml` setup steps against the freshly
-	// created worktree. Failures are recorded on the worktree row and surfaced
-	// via its reconciliation status; they do not fail the sync (the worktree is
-	// kept, per the feature's fail-fast-but-keep design).
-	_ = s.runSetupSteps(ctx, repo, dir, row.ID, false /* preserveExisting */)
 	s.emitChange(repo, progress, WorktreeChange{
 		Branch: pr.HeadBranch, PRNumber: &n, Action: ActionCheckedOut, DirectoryPath: dir,
 	})

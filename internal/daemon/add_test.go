@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/ceilingfish/lumberjack/internal/database/schema"
-	"github.com/ceilingfish/lumberjack/internal/setup"
 )
 
 func TestAddWorktreeChecksOutExistingBranch(t *testing.T) {
@@ -96,75 +95,6 @@ func TestAddWorktreeFailsWhenGitCannotCreateIt(t *testing.T) {
 	wts, _ := h.db.ListWorktrees(context.Background(), repo.ID)
 	if len(wts) != 0 {
 		t.Errorf("tracked worktrees = %d, want 0 when creation failed", len(wts))
-	}
-}
-
-func TestAddWorktreeRunsSetupStepsAndReportsFailure(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	if err := os.MkdirAll(repo.LocalPath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: []byte(`
-steps:
-  - type: copy-file
-    copy_file:
-      source: .env
-      destination: .env
-`),
-	}
-
-	res, err := h.svc.AddWorktree(context.Background(), repo, "feature/a")
-	if err != nil {
-		t.Fatalf("AddWorktree: %v", err)
-	}
-	// The source file is absent, so the copy-file step fails — the worktree is
-	// still created and tracked, with the failure reported inline.
-	if res.SetupError == "" {
-		t.Error("SetupError is empty, want the failing step reported")
-	}
-	wts, _ := h.db.ListWorktrees(context.Background(), repo.ID)
-	if len(wts) != 1 {
-		t.Fatalf("tracked worktrees = %d, want 1 (a setup failure keeps the worktree)", len(wts))
-	}
-	if wts[0].SetupError == nil {
-		t.Error("worktree row SetupError = nil, want the failure recorded")
-	}
-}
-
-func TestAddWorktreeRunsSetupStepsCopyingFiles(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	if err := os.MkdirAll(repo.LocalPath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo.LocalPath, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: []byte(`
-steps:
-  - type: copy-file
-    copy_file:
-      source: .env
-      destination: .env
-`),
-	}
-
-	res, err := h.svc.AddWorktree(context.Background(), repo, "feature/a")
-	if err != nil {
-		t.Fatalf("AddWorktree: %v", err)
-	}
-	if res.SetupError != "" {
-		t.Fatalf("SetupError = %q, want none", res.SetupError)
-	}
-	got, err := os.ReadFile(filepath.Join(res.DirectoryPath, ".env"))
-	if err != nil {
-		t.Fatalf("reading copied file: %v", err)
-	}
-	if string(got) != "SECRET=1\n" {
-		t.Errorf("copied content = %q", got)
 	}
 }
 

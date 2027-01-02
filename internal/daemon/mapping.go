@@ -15,9 +15,6 @@ import (
 func displayName(repo *schema.Repository) string { return repo.DirPrefix }
 
 // toProtoRepository maps a stored repository row onto its wire message.
-// SetupSteps is left unset here — computing it requires reading the trusted
-// `.lumberjack.yml` from git, so callers that want it set it afterwards via
-// Server.decorateSetupSteps.
 func toProtoRepository(r *schema.Repository) *lumberjackv1.Repository {
 	pb := &lumberjackv1.Repository{
 		Id:                r.ID,
@@ -54,10 +51,59 @@ func toProtoWorktree(v WorktreeView) *lumberjackv1.Worktree {
 		CheckedOutBranch:     v.Status.CheckedOutBranch,
 		Authorship:           toProtoAuthorship(v.Authorship),
 		AuthorshipOverridden: wt.AuthorshipOverride != nil,
+		SetupState:           toProtoSetupState(wt.SetupState),
+	}
+	if wt.SetupError != nil {
+		pb.SetupError = *wt.SetupError
 	}
 	pb.LastSyncedAt = toProtoTimestamp(wt.LastSyncedAt)
 	pb.PullRequest = toProtoPullRequestState(v.PullRequest)
 	return pb
+}
+
+func toProtoWorktreeSetups(repo *schema.Repository, setups []WorktreeSetup) []*lumberjackv1.WorktreeSetup {
+	out := make([]*lumberjackv1.WorktreeSetup, len(setups))
+	for i, ws := range setups {
+		out[i] = toProtoWorktreeSetup(repo, ws)
+	}
+	return out
+}
+
+func toProtoWorktreeSetup(repo *schema.Repository, ws WorktreeSetup) *lumberjackv1.WorktreeSetup {
+	pb := &lumberjackv1.WorktreeSetup{
+		Repository:     displayName(repo),
+		RepositoryPath: repo.LocalPath,
+		BranchName:     ws.Worktree.BranchName,
+		DirectoryPath:  ws.Worktree.DirectoryPath,
+		State:          toProtoSetupState(ws.Worktree.SetupState),
+		SetupKey:       string(ws.Plan.Kind),
+		Command:        ws.Plan.Command,
+		OtherCommand:   ws.Plan.OtherCommand,
+		Checksum:       ws.Plan.Checksum,
+		ConfigPath:     ws.Plan.ConfigPath,
+		MainCommand:    ws.Plan.MainCommand,
+		MainConfigPath: ws.Plan.MainConfigPath,
+		Trusted:        ws.Plan.Trusted,
+	}
+	if ws.Worktree.SetupError != nil {
+		pb.Error = *ws.Worktree.SetupError
+	}
+	return pb
+}
+
+func toProtoSetupState(state schema.SetupState) lumberjackv1.SetupState {
+	switch state {
+	case schema.SetupPending:
+		return lumberjackv1.SetupState_SETUP_STATE_PENDING
+	case schema.SetupUntrusted:
+		return lumberjackv1.SetupState_SETUP_STATE_UNTRUSTED
+	case schema.SetupFailed:
+		return lumberjackv1.SetupState_SETUP_STATE_FAILED
+	case schema.SetupSucceeded:
+		return lumberjackv1.SetupState_SETUP_STATE_SUCCEEDED
+	default:
+		return lumberjackv1.SetupState_SETUP_STATE_UNSPECIFIED
+	}
 }
 
 // toProtoChange maps a domain per-branch worktree change onto its wire message.

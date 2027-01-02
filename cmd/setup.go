@@ -8,17 +8,11 @@ import (
 func newSetupCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "setup-steps",
-		Short: "Manage the current worktree's .lumberjack.yml setup commands",
-		Long: "Adds, removes, lists, and runs the run-command setup steps in the " +
-			"current worktree's " + setup.ConfigFileName + ". These are the " +
-			"commands the daemon runs against a freshly cloned worktree once " +
-			"the config is merged to the default branch and consented to. A " +
-			"worktree without its own " + setup.ConfigFileName + " inherits the " +
-			"main checkout's; writing one there overrides it.",
+		Short: "Run or trust the current worktree's setup command",
+		Long: "Runs or trusts the `setup` command governing the current worktree. " +
+			"It comes from the worktree's own " + setup.ConfigFileName + ", then the " +
+			"main checkout's, then the default branch's; the first one found is used.",
 	}
-	c.AddCommand(newSetupAddCmd())
-	c.AddCommand(newSetupRemoveCmd())
-	c.AddCommand(newSetupListCmd())
 	c.AddCommand(newSetupRunCmd())
 	c.AddCommand(newSetupTrustCmd())
 	return c

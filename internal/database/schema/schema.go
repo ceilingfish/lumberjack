@@ -79,6 +79,15 @@ const (
 	OriginAdopted Origin = "adopted"
 )
 
+type SetupState string
+
+const (
+	SetupPending   SetupState = "pending"
+	SetupUntrusted SetupState = "untrusted"
+	SetupFailed    SetupState = "failed"
+	SetupSucceeded SetupState = "succeeded"
+)
+
 type Authorship string
 
 const (
@@ -91,16 +100,14 @@ const (
 type Worktree struct {
 	bun.BaseModel `bun:"table:worktrees,alias:w"`
 
-	ID             int64      `bun:"id,pk,autoincrement"`
-	RepositoryID   int64      `bun:"repository_id,notnull"`
-	GithubPRNumber *int64     `bun:"github_pr_number"`
-	BranchName     string     `bun:"branch_name,notnull"`
-	DirectoryPath  string     `bun:"directory_path,notnull"`
-	LastSyncedAt   *time.Time `bun:"last_synced_at"`
-	CreatedAt      time.Time  `bun:"created_at,notnull,default:current_timestamp"`
-	// SetupError names the setup step that failed when this worktree was
-	// cloned (empty/nil when setup succeeded or the repository has no setup
-	// steps configured). Surfaced alongside the live reconciliation status.
+	ID                 int64       `bun:"id,pk,autoincrement"`
+	RepositoryID       int64       `bun:"repository_id,notnull"`
+	GithubPRNumber     *int64      `bun:"github_pr_number"`
+	BranchName         string      `bun:"branch_name,notnull"`
+	DirectoryPath      string      `bun:"directory_path,notnull"`
+	LastSyncedAt       *time.Time  `bun:"last_synced_at"`
+	CreatedAt          time.Time   `bun:"created_at,notnull,default:current_timestamp"`
+	SetupState         SetupState  `bun:"setup_state,notnull"`
 	SetupError         *string     `bun:"setup_error"`
 	Origin             Origin      `bun:"origin,notnull"`
 	AuthorshipOverride *Authorship `bun:"authorship_override"`

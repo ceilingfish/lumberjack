@@ -27,13 +27,6 @@ func fakeWorktree(t *testing.T) (main, worktree string) {
 	return main, worktree
 }
 
-func writeConfig(t *testing.T, dir, body string) {
-	t.Helper()
-	if err := os.WriteFile(configPath(dir), []byte(body), 0o644); err != nil {
-		t.Fatalf("WriteFile %s: %v", ConfigFileName, err)
-	}
-}
-
 func TestMainCheckoutOfMainCheckout(t *testing.T) {
 	main, _ := fakeWorktree(t)
 	got, err := MainCheckout(main)
@@ -53,73 +46,6 @@ func TestMainCheckoutOfLinkedWorktree(t *testing.T) {
 	}
 	if got != main {
 		t.Fatalf("MainCheckout(%q) = %q, want %q", worktree, got, main)
-	}
-}
-
-func TestResolveInheritsMainCheckoutConfig(t *testing.T) {
-	main, worktree := fakeWorktree(t)
-	writeConfig(t, main, "steps:\n  - type: run-command\n    run_command:\n      command: make setup\n")
-
-	res, err := Resolve(worktree)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if !res.Inherited {
-		t.Error("want the config reported as inherited")
-	}
-	if res.ConfigPath != configPath(main) {
-		t.Errorf("ConfigPath = %q, want %q", res.ConfigPath, configPath(main))
-	}
-	if res.Worktree != worktree || res.MainCheckout != main {
-		t.Errorf("Worktree/MainCheckout = %q/%q, want %q/%q", res.Worktree, res.MainCheckout, worktree, main)
-	}
-	if cmds := res.Config.RunCommands(); len(cmds) != 1 || cmds[0] != "make setup" {
-		t.Errorf("RunCommands() = %v, want the inherited command", cmds)
-	}
-}
-
-func TestResolveLocalConfigOverridesMainCheckout(t *testing.T) {
-	main, worktree := fakeWorktree(t)
-	writeConfig(t, main, "steps:\n  - type: run-command\n    run_command:\n      command: make setup\n")
-	writeConfig(t, worktree, "steps:\n  - type: run-command\n    run_command:\n      command: make local\n")
-
-	res, err := Resolve(worktree)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if res.Inherited {
-		t.Error("want the local config used, not inherited")
-	}
-	// Override, not merge: only the local file's steps run.
-	if cmds := res.Config.RunCommands(); len(cmds) != 1 || cmds[0] != "make local" {
-		t.Errorf("RunCommands() = %v, want only the local command", cmds)
-	}
-}
-
-func TestResolveNoConfigAnywhere(t *testing.T) {
-	_, worktree := fakeWorktree(t)
-	res, err := Resolve(worktree)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if res.ConfigPath != "" || len(res.Config.Steps) != 0 {
-		t.Fatalf("ConfigPath = %q with %d steps, want an empty config", res.ConfigPath, len(res.Config.Steps))
-	}
-}
-
-func TestResolveFromSubdirectoryOfWorktree(t *testing.T) {
-	main, worktree := fakeWorktree(t)
-	writeConfig(t, main, "steps:\n  - type: run-command\n    run_command:\n      command: make setup\n")
-	sub := filepath.Join(worktree, "a", "b")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	res, err := Resolve(sub)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if res.Worktree != worktree || !res.Inherited {
-		t.Fatalf("Resolve(%q) = worktree %q inherited=%v", sub, res.Worktree, res.Inherited)
 	}
 }
 
@@ -198,65 +124,18 @@ func TestMainCheckoutUnreadableGitFile(t *testing.T) {
 	}
 }
 
-func TestResolveErrorsOutsideRepository(t *testing.T) {
-	if _, err := Resolve(t.TempDir()); err == nil {
-		t.Fatal("Resolve: want an error outside a git repository")
-	}
-}
-
-func TestResolveReportsMainCheckoutFailure(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir:\n"), 0o644); err != nil {
+func TestRepoRoot(t *testing.T) {
+	_, worktree := fakeWorktree(t)
+	sub := filepath.Join(worktree, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Resolve(root)
-	if err == nil {
-		t.Fatal("Resolve: want an error when the main checkout cannot be located")
+	for _, start := range []string{worktree, sub} {
+		if got, err := RepoRoot(start); err != nil || got != worktree {
+			t.Errorf("RepoRoot(%q) = %q, %v, want %q", start, got, err, worktree)
+		}
 	}
-	if !strings.Contains(err.Error(), "no gitdir pointer") {
-		t.Fatalf("error = %q, want the underlying locating failure", err)
-	}
-}
-
-func TestResolveMainCheckoutWithoutConfig(t *testing.T) {
-	main, _ := fakeWorktree(t)
-	res, err := Resolve(main)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if res.Worktree != main || res.MainCheckout != main {
-		t.Errorf("Worktree/MainCheckout = %q/%q, want %q for both", res.Worktree, res.MainCheckout, main)
-	}
-	if res.ConfigPath != "" || res.Inherited || len(res.Config.Steps) != 0 {
-		t.Fatalf("got ConfigPath %q inherited=%v with %d steps, want an empty config", res.ConfigPath, res.Inherited, len(res.Config.Steps))
-	}
-}
-
-func TestResolveRejectsMalformedWorktreeConfig(t *testing.T) {
-	_, worktree := fakeWorktree(t)
-	writeConfig(t, worktree, "steps:\n  - type: symlink\n")
-	if _, err := Resolve(worktree); err == nil {
-		t.Fatal("Resolve: want an error for a malformed worktree config")
-	}
-}
-
-func TestResolveRejectsMalformedInheritedConfig(t *testing.T) {
-	main, worktree := fakeWorktree(t)
-	writeConfig(t, main, "steps:\n  - type: symlink\n")
-	if _, err := Resolve(worktree); err == nil {
-		t.Fatal("Resolve: want an error for a malformed inherited config")
-	}
-}
-
-func TestResolvePrefersWorktreeConfigOverMalformedInheritedOne(t *testing.T) {
-	main, worktree := fakeWorktree(t)
-	writeConfig(t, main, "steps:\n  - type: symlink\n")
-	writeConfig(t, worktree, "steps:\n  - type: run-command\n    run_command:\n      command: make local\n")
-	res, err := Resolve(worktree)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if res.Inherited || res.ConfigPath != configPath(worktree) {
-		t.Fatalf("ConfigPath = %q inherited=%v, want the worktree's own config read first", res.ConfigPath, res.Inherited)
+	if _, err := RepoRoot(t.TempDir()); err == nil {
+		t.Error("RepoRoot: want an error outside a repository")
 	}
 }

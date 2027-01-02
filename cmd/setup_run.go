@@ -2,10 +2,8 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
-	"os"
-	"slices"
 
 	"github.com/ceilingfish/lumberjack/internal/cli"
 	"github.com/ceilingfish/lumberjack/internal/present"
@@ -18,15 +16,13 @@ import (
 func newSetupRunCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "run",
-		Short: "Run the current worktree's setup steps",
-		Long: "Runs the setup steps governing the current worktree in order, " +
-			"stopping at the first failure. A worktree with no " +
-			setup.ConfigFileName + " of its own inherits the main checkout's, so " +
-			"a freshly created worktree can be set up without one. Run-commands " +
-			"run without prompting when the config matches the repository's " +
-			"default-branch " + setup.ConfigFileName + " or a checksum already " +
-			"trusted with `setup-steps trust`; otherwise the commands are shown " +
-			"and confirmed first.",
+		Short: "Run the current worktree's setup command",
+		Long: "Runs the setup command that applies to the current worktree: `remote` " +
+			"for a worktree sync created for a pull request, `local` for any other. " +
+			"It runs without asking when it matches the default branch's, when it is " +
+			"a `local` command matching the main checkout's, or when its " +
+			setup.ConfigFileName + " has been trusted; otherwise it is shown and " +
+			"confirmed first.",
 		Args: cobra.NoArgs,
 		RunE: runSetupRun,
 	}
@@ -37,88 +33,66 @@ func runSetupRun(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	res, err := setup.Resolve(wd)
-	if err != nil {
-		return err
-	}
-
-	// Progress goes to stderr so `--format json` leaves stdout parseable.
-	progress := cmd.ErrOrStderr()
-	if len(res.Config.Steps) == 0 {
-		return present.WriteMessage(cmd.OutOrStdout(), format, "No setup steps configured.")
-	}
-	if res.Inherited {
-		if _, err := fmt.Fprintf(progress, "Inheriting setup steps from %s\n", res.ConfigPath); err != nil {
-			return err
-		}
-	}
-	consented, err := consentToRunCommands(cmd, progress, res)
-	if err != nil {
-		return err
-	}
-	failedStep, runErr := setup.Run(cmd.Context(), res.Config, setup.Options{
-		MainCheckout:   res.MainCheckout,
-		WorktreeDir:    res.Worktree,
-		Consented:      consented,
-		CommandTimeout: setup.ManualCommandTimeout,
-		Output:         progress,
-	})
-	if runErr != nil {
-		return fmt.Errorf("%s failed: %w", failedStep, runErr)
-	}
-	return present.WriteMessage(cmd.OutOrStdout(), format,
-		fmt.Sprintf("Ran %d setup step(s) in %s", len(res.Config.Steps), res.Worktree))
-}
-
-func consentToRunCommands(cmd *cobra.Command, out io.Writer, res *setup.Resolved) (bool, error) {
-	if !res.Config.HasRunCommands() {
-		return false, nil
-	}
-	checksum := setup.Fingerprint(res.Raw)
-	steps, reason := repositorySetupSteps(cmd)
-	if reason == "" {
-		if checksum == steps.GetCurrentChecksum() || slices.Contains(steps.GetTrustedChecksums(), checksum) {
-			return true, nil
-		}
-		reason = res.ConfigPath + " is neither the default branch's cli.Version nor a trusted one"
-	}
-	if _, err := fmt.Fprintf(out, "%s, so its command(s) have not been reviewed:\n", reason); err != nil {
-		return false, err
-	}
-	for _, c := range res.Config.RunCommands() {
-		if _, err := fmt.Fprintf(out, "  %s\n", c); err != nil {
-			return false, err
-		}
-	}
-	if cli.ConfirmOn(cmd, out, "Run these commands here now?") {
-		if _, err := fmt.Fprintln(out, "Running them this once — `lumberjack setup-steps trust` remembers them."); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-	_, err := fmt.Fprintln(out, "Skipping run-command steps; other steps still run.")
-	return false, err
-}
-
-func repositorySetupSteps(cmd *cobra.Command) (steps *lumberjackv1.SetupSteps, reason string) {
-	ref, err := cli.CwdAbs()
-	if err != nil {
-		return nil, "the current directory could not be resolved"
-	}
-	err = cli.WithClient(cmd, func(ctx context.Context, cl *client.Client) error {
-		repo, err := cl.GetRepository(ctx, ref)
+	return cli.WithClient(cmd, func(ctx context.Context, cl *client.Client) error {
+		ws, approved, err := approvedSetup(ctx, cmd, cl)
 		if err != nil {
 			return err
 		}
-		steps = repo.GetSetupSteps()
-		return nil
+		out := cmd.OutOrStdout()
+		if !approved {
+			return present.WriteMessage(out, format, "Setup was not run.")
+		}
+		repository, directory := ws.GetRepositoryPath(), ws.GetDirectoryPath()
+		if ws.GetCommand() == "" {
+			if err := cl.RecordSetupResult(ctx, repository, directory, nil); err != nil {
+				return err
+			}
+			return present.WriteMessage(out, format, "No setup command applies to this worktree.")
+		}
+		runErr := setup.Run(ctx, ws.GetCommand(), setup.Options{
+			RepositoryPath: repository,
+			WorktreePath:   directory,
+			CommandTimeout: setup.ManualCommandTimeout,
+			Output:         cmd.ErrOrStderr(),
+		})
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if runErr != nil {
+			runErr = fmt.Errorf("%s command failed: %w", ws.GetSetupKey(), runErr)
+		}
+		if err := errors.Join(runErr, cl.RecordSetupResult(ctx, repository, directory, runErr)); err != nil {
+			return err
+		}
+		return present.WriteMessage(out, format, "Setup succeeded in "+directory)
 	})
-	if err != nil {
-		return nil, "this repository's trusted " + setup.ConfigFileName + " could not be read (" + err.Error() + ")"
+}
+
+func approvedSetup(ctx context.Context, cmd *cobra.Command, cl *client.Client) (ws *lumberjackv1.WorktreeSetup, approved bool, err error) {
+	for {
+		ws, err := cli.CurrentWorktreeSetup(ctx, cl)
+		if err != nil {
+			return nil, false, err
+		}
+		if ws.GetTrusted() {
+			return ws, true, nil
+		}
+		if !cli.InteractiveTerminal() {
+			return nil, false, fmt.Errorf("the setup command in %s is not trusted and there is no terminal to ask on; "+
+				"review it, then run `lumberjack setup-steps trust`", ws.GetConfigPath())
+		}
+		if !cli.ConfirmSetup(cmd, []*lumberjackv1.WorktreeSetup{ws}) {
+			return ws, false, nil
+		}
+		resp, err := cl.SetSetupConsent(ctx, ws.GetRepositoryPath(), ws.GetChecksum(), ws.GetDirectoryPath())
+		if err != nil {
+			return nil, false, err
+		}
+		if resp.GetAccepted() {
+			return ws, true, cli.ReportSetups(cmd, resp.GetSetups())
+		}
+		if err := cli.ReportChangedSetup(cmd); err != nil {
+			return nil, false, err
+		}
 	}
-	return steps, ""
 }

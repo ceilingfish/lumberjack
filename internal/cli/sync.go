@@ -20,6 +20,7 @@ type syncResult struct {
 	Repository string            `json:"repository"`
 	Changes    []json.RawMessage `json:"changes"`
 	Summary    json.RawMessage   `json:"summary"`
+	Setups     []json.RawMessage `json:"outstandingSetups"`
 }
 
 // RunSync streams a sync of ref (empty = all repositories). Under color and
@@ -82,12 +83,38 @@ func RunSync(ctx context.Context, cmd *cobra.Command, c *client.Client, ref stri
 		return err
 	}
 
+	setups, err := ReviewSetups(ctx, cmd, c, ref, "")
+	if err != nil {
+		return err
+	}
 	if format == present.JSON {
+		if err := addSetups(results, setups); err != nil {
+			return err
+		}
 		if err := present.WriteJSONArray(out, results); err != nil {
 			return err
 		}
+	} else if err := RenderSetupWarnings(cmd, setups, format == present.Color); err != nil {
+		return err
 	}
 	return PromptSSHKeychain(cmd, format != present.JSON, keychain...)
+}
+
+func addSetups(results []syncResult, setups []*lumberjackv1.WorktreeSetup) error {
+	for i := range results {
+		results[i].Setups = []json.RawMessage{}
+		for _, s := range setups {
+			if s.GetRepository() != results[i].Repository {
+				continue
+			}
+			raw, err := present.ProtoRaw(s)
+			if err != nil {
+				return err
+			}
+			results[i].Setups = append(results[i].Setups, raw)
+		}
+	}
+	return nil
 }
 
 func summaryStatus(s *lumberjackv1.SyncSummary, color bool) string {

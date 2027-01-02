@@ -28,24 +28,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	LumberjackService_Health_FullMethodName           = "/lumberjack.v1.LumberjackService/Health"
-	LumberjackService_InitRepository_FullMethodName   = "/lumberjack.v1.LumberjackService/InitRepository"
-	LumberjackService_ListRepositories_FullMethodName = "/lumberjack.v1.LumberjackService/ListRepositories"
-	LumberjackService_GetRepository_FullMethodName    = "/lumberjack.v1.LumberjackService/GetRepository"
-	LumberjackService_SetLogin_FullMethodName         = "/lumberjack.v1.LumberjackService/SetLogin"
-	LumberjackService_ListLogins_FullMethodName       = "/lumberjack.v1.LumberjackService/ListLogins"
-	LumberjackService_ListWorktrees_FullMethodName    = "/lumberjack.v1.LumberjackService/ListWorktrees"
-	LumberjackService_AddWorktree_FullMethodName      = "/lumberjack.v1.LumberjackService/AddWorktree"
-	LumberjackService_DeleteWorktree_FullMethodName   = "/lumberjack.v1.LumberjackService/DeleteWorktree"
-	LumberjackService_DeleteRepository_FullMethodName = "/lumberjack.v1.LumberjackService/DeleteRepository"
-	LumberjackService_Sync_FullMethodName             = "/lumberjack.v1.LumberjackService/Sync"
-	LumberjackService_Tidy_FullMethodName             = "/lumberjack.v1.LumberjackService/Tidy"
-	LumberjackService_Watch_FullMethodName            = "/lumberjack.v1.LumberjackService/Watch"
-	LumberjackService_SetSetupConsent_FullMethodName  = "/lumberjack.v1.LumberjackService/SetSetupConsent"
-	LumberjackService_TrustSetupSteps_FullMethodName  = "/lumberjack.v1.LumberjackService/TrustSetupSteps"
-	LumberjackService_SetAuthorship_FullMethodName    = "/lumberjack.v1.LumberjackService/SetAuthorship"
-	LumberjackService_MarkViewed_FullMethodName       = "/lumberjack.v1.LumberjackService/MarkViewed"
-	LumberjackService_SetRepository_FullMethodName    = "/lumberjack.v1.LumberjackService/SetRepository"
+	LumberjackService_Health_FullMethodName                = "/lumberjack.v1.LumberjackService/Health"
+	LumberjackService_InitRepository_FullMethodName        = "/lumberjack.v1.LumberjackService/InitRepository"
+	LumberjackService_ListRepositories_FullMethodName      = "/lumberjack.v1.LumberjackService/ListRepositories"
+	LumberjackService_GetRepository_FullMethodName         = "/lumberjack.v1.LumberjackService/GetRepository"
+	LumberjackService_SetLogin_FullMethodName              = "/lumberjack.v1.LumberjackService/SetLogin"
+	LumberjackService_ListLogins_FullMethodName            = "/lumberjack.v1.LumberjackService/ListLogins"
+	LumberjackService_ListWorktrees_FullMethodName         = "/lumberjack.v1.LumberjackService/ListWorktrees"
+	LumberjackService_AddWorktree_FullMethodName           = "/lumberjack.v1.LumberjackService/AddWorktree"
+	LumberjackService_DeleteWorktree_FullMethodName        = "/lumberjack.v1.LumberjackService/DeleteWorktree"
+	LumberjackService_DeleteRepository_FullMethodName      = "/lumberjack.v1.LumberjackService/DeleteRepository"
+	LumberjackService_Sync_FullMethodName                  = "/lumberjack.v1.LumberjackService/Sync"
+	LumberjackService_Tidy_FullMethodName                  = "/lumberjack.v1.LumberjackService/Tidy"
+	LumberjackService_Watch_FullMethodName                 = "/lumberjack.v1.LumberjackService/Watch"
+	LumberjackService_SetSetupConsent_FullMethodName       = "/lumberjack.v1.LumberjackService/SetSetupConsent"
+	LumberjackService_TrustSetupSteps_FullMethodName       = "/lumberjack.v1.LumberjackService/TrustSetupSteps"
+	LumberjackService_ListOutstandingSetups_FullMethodName = "/lumberjack.v1.LumberjackService/ListOutstandingSetups"
+	LumberjackService_GetWorktreeSetup_FullMethodName      = "/lumberjack.v1.LumberjackService/GetWorktreeSetup"
+	LumberjackService_RecordSetupResult_FullMethodName     = "/lumberjack.v1.LumberjackService/RecordSetupResult"
+	LumberjackService_SetAuthorship_FullMethodName         = "/lumberjack.v1.LumberjackService/SetAuthorship"
+	LumberjackService_MarkViewed_FullMethodName            = "/lumberjack.v1.LumberjackService/MarkViewed"
+	LumberjackService_SetRepository_FullMethodName         = "/lumberjack.v1.LumberjackService/SetRepository"
 )
 
 // LumberjackServiceClient is the client API for LumberjackService service.
@@ -82,7 +85,7 @@ type LumberjackServiceClient interface {
 	// conventional location sync would use — `lumberjack worktree add BRANCH
 	// [--repository NAME]`. The branch may be new (created off the default
 	// branch), already on the remote, or an existing local branch. The
-	// repository's setup steps run against the new worktree afterwards.
+	// repository's setup command runs in the new worktree afterwards.
 	AddWorktree(ctx context.Context, in *AddWorktreeRequest, opts ...grpc.CallOption) (*AddWorktreeResponse, error)
 	// DeleteWorktree removes a worktree —
 	// `lumberjack worktree delete BRANCH_OR_DIR [--repository NAME]`.
@@ -109,12 +112,11 @@ type LumberjackServiceClient interface {
 	// supported; each gets its own independent feed. A subscriber that falls too
 	// far behind is disconnected rather than allowed to stall the daemon.
 	Watch(ctx context.Context, in *WatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchResponse], error)
-	// SetSetupConsent records the local user's consent to run a repository's
-	// current trusted `.lumberjack.yml` run-command steps. Consent is bound to
-	// the config's content: a later change to `.lumberjack.yml` makes it
-	// pending again.
 	SetSetupConsent(ctx context.Context, in *SetSetupConsentRequest, opts ...grpc.CallOption) (*SetSetupConsentResponse, error)
 	TrustSetupSteps(ctx context.Context, in *TrustSetupStepsRequest, opts ...grpc.CallOption) (*TrustSetupStepsResponse, error)
+	ListOutstandingSetups(ctx context.Context, in *ListOutstandingSetupsRequest, opts ...grpc.CallOption) (*ListOutstandingSetupsResponse, error)
+	GetWorktreeSetup(ctx context.Context, in *GetWorktreeSetupRequest, opts ...grpc.CallOption) (*GetWorktreeSetupResponse, error)
+	RecordSetupResult(ctx context.Context, in *RecordSetupResultRequest, opts ...grpc.CallOption) (*RecordSetupResultResponse, error)
 	SetAuthorship(ctx context.Context, in *SetAuthorshipRequest, opts ...grpc.CallOption) (*SetAuthorshipResponse, error)
 	MarkViewed(ctx context.Context, in *MarkViewedRequest, opts ...grpc.CallOption) (*MarkViewedResponse, error)
 	SetRepository(ctx context.Context, in *SetRepositoryRequest, opts ...grpc.CallOption) (*SetRepositoryResponse, error)
@@ -296,6 +298,36 @@ func (c *lumberjackServiceClient) TrustSetupSteps(ctx context.Context, in *Trust
 	return out, nil
 }
 
+func (c *lumberjackServiceClient) ListOutstandingSetups(ctx context.Context, in *ListOutstandingSetupsRequest, opts ...grpc.CallOption) (*ListOutstandingSetupsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListOutstandingSetupsResponse)
+	err := c.cc.Invoke(ctx, LumberjackService_ListOutstandingSetups_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *lumberjackServiceClient) GetWorktreeSetup(ctx context.Context, in *GetWorktreeSetupRequest, opts ...grpc.CallOption) (*GetWorktreeSetupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetWorktreeSetupResponse)
+	err := c.cc.Invoke(ctx, LumberjackService_GetWorktreeSetup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *lumberjackServiceClient) RecordSetupResult(ctx context.Context, in *RecordSetupResultRequest, opts ...grpc.CallOption) (*RecordSetupResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RecordSetupResultResponse)
+	err := c.cc.Invoke(ctx, LumberjackService_RecordSetupResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *lumberjackServiceClient) SetAuthorship(ctx context.Context, in *SetAuthorshipRequest, opts ...grpc.CallOption) (*SetAuthorshipResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetAuthorshipResponse)
@@ -360,7 +392,7 @@ type LumberjackServiceServer interface {
 	// conventional location sync would use — `lumberjack worktree add BRANCH
 	// [--repository NAME]`. The branch may be new (created off the default
 	// branch), already on the remote, or an existing local branch. The
-	// repository's setup steps run against the new worktree afterwards.
+	// repository's setup command runs in the new worktree afterwards.
 	AddWorktree(context.Context, *AddWorktreeRequest) (*AddWorktreeResponse, error)
 	// DeleteWorktree removes a worktree —
 	// `lumberjack worktree delete BRANCH_OR_DIR [--repository NAME]`.
@@ -387,12 +419,11 @@ type LumberjackServiceServer interface {
 	// supported; each gets its own independent feed. A subscriber that falls too
 	// far behind is disconnected rather than allowed to stall the daemon.
 	Watch(*WatchRequest, grpc.ServerStreamingServer[WatchResponse]) error
-	// SetSetupConsent records the local user's consent to run a repository's
-	// current trusted `.lumberjack.yml` run-command steps. Consent is bound to
-	// the config's content: a later change to `.lumberjack.yml` makes it
-	// pending again.
 	SetSetupConsent(context.Context, *SetSetupConsentRequest) (*SetSetupConsentResponse, error)
 	TrustSetupSteps(context.Context, *TrustSetupStepsRequest) (*TrustSetupStepsResponse, error)
+	ListOutstandingSetups(context.Context, *ListOutstandingSetupsRequest) (*ListOutstandingSetupsResponse, error)
+	GetWorktreeSetup(context.Context, *GetWorktreeSetupRequest) (*GetWorktreeSetupResponse, error)
+	RecordSetupResult(context.Context, *RecordSetupResultRequest) (*RecordSetupResultResponse, error)
 	SetAuthorship(context.Context, *SetAuthorshipRequest) (*SetAuthorshipResponse, error)
 	MarkViewed(context.Context, *MarkViewedRequest) (*MarkViewedResponse, error)
 	SetRepository(context.Context, *SetRepositoryRequest) (*SetRepositoryResponse, error)
@@ -450,6 +481,15 @@ func (UnimplementedLumberjackServiceServer) SetSetupConsent(context.Context, *Se
 }
 func (UnimplementedLumberjackServiceServer) TrustSetupSteps(context.Context, *TrustSetupStepsRequest) (*TrustSetupStepsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method TrustSetupSteps not implemented")
+}
+func (UnimplementedLumberjackServiceServer) ListOutstandingSetups(context.Context, *ListOutstandingSetupsRequest) (*ListOutstandingSetupsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListOutstandingSetups not implemented")
+}
+func (UnimplementedLumberjackServiceServer) GetWorktreeSetup(context.Context, *GetWorktreeSetupRequest) (*GetWorktreeSetupResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetWorktreeSetup not implemented")
+}
+func (UnimplementedLumberjackServiceServer) RecordSetupResult(context.Context, *RecordSetupResultRequest) (*RecordSetupResultResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RecordSetupResult not implemented")
 }
 func (UnimplementedLumberjackServiceServer) SetAuthorship(context.Context, *SetAuthorshipRequest) (*SetAuthorshipResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetAuthorship not implemented")
@@ -737,6 +777,60 @@ func _LumberjackService_TrustSetupSteps_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LumberjackService_ListOutstandingSetups_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListOutstandingSetupsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LumberjackServiceServer).ListOutstandingSetups(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LumberjackService_ListOutstandingSetups_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LumberjackServiceServer).ListOutstandingSetups(ctx, req.(*ListOutstandingSetupsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LumberjackService_GetWorktreeSetup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetWorktreeSetupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LumberjackServiceServer).GetWorktreeSetup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LumberjackService_GetWorktreeSetup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LumberjackServiceServer).GetWorktreeSetup(ctx, req.(*GetWorktreeSetupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LumberjackService_RecordSetupResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RecordSetupResultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LumberjackServiceServer).RecordSetupResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LumberjackService_RecordSetupResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LumberjackServiceServer).RecordSetupResult(ctx, req.(*RecordSetupResultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _LumberjackService_SetAuthorship_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetAuthorshipRequest)
 	if err := dec(in); err != nil {
@@ -849,6 +943,18 @@ var LumberjackService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "TrustSetupSteps",
 			Handler:    _LumberjackService_TrustSetupSteps_Handler,
+		},
+		{
+			MethodName: "ListOutstandingSetups",
+			Handler:    _LumberjackService_ListOutstandingSetups_Handler,
+		},
+		{
+			MethodName: "GetWorktreeSetup",
+			Handler:    _LumberjackService_GetWorktreeSetup_Handler,
+		},
+		{
+			MethodName: "RecordSetupResult",
+			Handler:    _LumberjackService_RecordSetupResult_Handler,
 		},
 		{
 			MethodName: "SetAuthorship",

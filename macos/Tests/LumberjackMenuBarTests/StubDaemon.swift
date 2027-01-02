@@ -67,6 +67,8 @@ func stubWorktree(
     branchDisparity: Bool = false,
     checkedOutBranch: String = "",
     authorship: Authorship = .unspecified,
+    setupState: Lumberjack_V1_SetupState = .unspecified,
+    setupError: String = "",
     pullRequest: Lumberjack_V1_PullRequestState? = nil
 ) -> Lumberjack_V1_Worktree {
     var worktree = Lumberjack_V1_Worktree()
@@ -78,6 +80,8 @@ func stubWorktree(
     worktree.branchDisparity = branchDisparity
     worktree.checkedOutBranch = checkedOutBranch
     worktree.authorship = authorship
+    worktree.setupState = setupState
+    worktree.setupError = setupError
     if let pullRequest { worktree.pullRequest = pullRequest }
     return worktree
 }

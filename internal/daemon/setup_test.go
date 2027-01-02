@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -15,507 +14,399 @@ import (
 	"github.com/ceilingfish/lumberjack/internal/worktree"
 )
 
-// trustedRef mirrors loadTrustedSetupConfig's ref computation for tests.
-func trustedRef(remote, branch string) string { return remote + "/" + branch }
+const bothMarkers = "setup:\n  local: echo local >> ran\n  remote: echo remote >> ran\n"
 
-func TestCreateWorktreeRunsCopyFileStep(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	if err := os.MkdirAll(repo.LocalPath, 0o755); err != nil {
+func writeConfig(t *testing.T, dir, body string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(repo.LocalPath, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, setup.ConfigFileName), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: []byte(`
-steps:
-  - type: copy-file
-    copy_file:
-      source: .env
-      destination: .env
-`),
-	}
-	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}}
+}
 
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("SyncRepository: %v", err)
-	}
-	wts, err := h.db.ListWorktrees(context.Background(), repo.ID)
-	if err != nil || len(wts) != 1 {
-		t.Fatalf("ListWorktrees: %v (%d)", err, len(wts))
-	}
-	got, err := os.ReadFile(filepath.Join(wts[0].DirectoryPath, ".env"))
+func (h *harness) setMainConfig(body string) {
+	h.git.configFiles = map[string][]byte{"origin/main:" + setup.ConfigFileName: []byte(body)}
+}
+
+func (h *harness) worktreeRow(t *testing.T, repo *schema.Repository, dir string) schema.Worktree {
+	t.Helper()
+	rows, err := h.db.ListWorktrees(context.Background(), repo.ID)
 	if err != nil {
-		t.Fatalf("reading copied file: %v", err)
+		t.Fatal(err)
 	}
-	if string(got) != "SECRET=1\n" {
-		t.Errorf("copied content = %q", got)
+	for _, row := range rows {
+		if row.DirectoryPath == dir {
+			return row
+		}
 	}
-	if wts[0].SetupError != nil {
-		t.Errorf("SetupError = %v, want nil", *wts[0].SetupError)
+	t.Fatalf("no worktree tracked at %s", dir)
+	return schema.Worktree{}
+}
+
+func (h *harness) wantState(t *testing.T, repo *schema.Repository, dir string, want schema.SetupState) {
+	t.Helper()
+	row := h.worktreeRow(t, repo, dir)
+	if row.SetupState != want {
+		reason := ""
+		if row.SetupError != nil {
+			reason = *row.SetupError
+		}
+		t.Errorf("%s: setup state = %q (%s), want %q", filepath.Base(dir), row.SetupState, reason, want)
 	}
 }
 
-func TestCreateWorktreeSkipsRunCommandWithoutConsent(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	if err := os.MkdirAll(repo.LocalPath, 0o755); err != nil {
+func (h *harness) wantRan(t *testing.T, dir, want string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(dir, "ran"))
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: []byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: touch marker
-`),
-	}
-	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}}
-
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("SyncRepository: %v", err)
-	}
-	wts, _ := h.db.ListWorktrees(context.Background(), repo.ID)
-	if len(wts) != 1 {
-		t.Fatalf("expected 1 worktree, got %d", len(wts))
-	}
-	if _, err := os.Stat(filepath.Join(wts[0].DirectoryPath, "marker")); !os.IsNotExist(err) {
-		t.Error("run-command executed without consent")
-	}
-	if wts[0].SetupError != nil {
-		t.Errorf("SetupError = %v, want nil (skip is not a failure)", *wts[0].SetupError)
+	if string(got) != want {
+		t.Errorf("%s: ran = %q, want %q", filepath.Base(dir), got, want)
 	}
 }
 
-func TestCreateWorktreeRunsRunCommandWithConsent(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	if err := os.MkdirAll(repo.LocalPath, 0o755); err != nil {
+func (h *harness) adopt(t *testing.T, name, branch string) string {
+	t.Helper()
+	dir := filepath.Join(h.parent, name)
+	if err := mkWorktreeDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	raw := []byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: touch marker
-`)
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: raw,
-	}
-	if err := h.db.TrustSetupSteps(context.Background(), repo.ID, setup.Fingerprint(raw)); err != nil {
-		t.Fatal(err)
-	}
-	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}}
+	h.git.worktrees = append(h.git.worktrees, worktree.Ref{Dir: dir, Branch: branch})
+	return dir
+}
 
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("SyncRepository: %v", err)
+func TestAddWorktreeRunsSetupWithoutAsking(t *testing.T) {
+	cases := map[string]struct{ checkout, main string }{
+		"string from the default branch": {"", "setup: echo local >> ran\n"},
+		"local from the default branch":  {"", bothMarkers},
+		"string from the main checkout":  {"setup: echo local >> ran\n", ""},
+		"local from the main checkout":   {bothMarkers, "setup: echo pushed >> ran\n"},
 	}
-	wts, _ := h.db.ListWorktrees(context.Background(), repo.ID)
-	if len(wts) != 1 {
-		t.Fatalf("expected 1 worktree, got %d", len(wts))
-	}
-	if _, err := os.Stat(filepath.Join(wts[0].DirectoryPath, "marker")); err != nil {
-		t.Error("run-command did not execute despite consent")
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			repo := h.repo(t)
+			if c.checkout != "" {
+				writeConfig(t, repo.LocalPath, c.checkout)
+			}
+			if c.main != "" {
+				h.setMainConfig(c.main)
+			}
+			res, err := h.svc.AddWorktree(context.Background(), repo, "feature/a")
+			if err != nil {
+				t.Fatalf("AddWorktree: %v", err)
+			}
+			if res.SetupState != schema.SetupSucceeded || res.SetupError != "" {
+				t.Errorf("setup = %q (%s), want succeeded", res.SetupState, res.SetupError)
+			}
+			h.wantState(t, repo, res.DirectoryPath, schema.SetupSucceeded)
+			h.wantRan(t, res.DirectoryPath, "local\n")
+		})
 	}
 }
 
-func TestCreateWorktreeSetupFailureSurfacesOnStatus(t *testing.T) {
+func TestAddWorktreeDoesNotRunABranchsOwnUntrustedCommand(t *testing.T) {
 	h := newHarness(t)
 	repo := h.repo(t)
-	if err := os.MkdirAll(repo.LocalPath, 0o755); err != nil {
+	h.setMainConfig(bothMarkers)
+	h.git.onAdd = func(dir string) { writeConfig(t, dir, "setup: echo other >> ran\n") }
+
+	res, err := h.svc.AddWorktree(context.Background(), repo, "feature/a")
+	if err != nil {
+		t.Fatalf("AddWorktree: %v", err)
+	}
+	if res.SetupState != schema.SetupUntrusted {
+		t.Errorf("SetupState = %q, want untrusted", res.SetupState)
+	}
+	h.wantRan(t, res.DirectoryPath, "")
+}
+
+func TestAWorktreesOwnTrustedConfigWins(t *testing.T) {
+	h := newHarness(t)
+	repo := h.repo(t)
+	own := "setup: echo own >> ran\n"
+	h.setMainConfig(bothMarkers)
+	writeConfig(t, repo.LocalPath, "setup: echo checkout >> ran\n")
+	h.git.onAdd = func(dir string) { writeConfig(t, dir, own) }
+	if err := h.db.TrustSetupSteps(context.Background(), repo.ID, setup.Fingerprint([]byte(own))); err != nil {
 		t.Fatal(err)
 	}
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: []byte(`
-steps:
-  - type: copy-file
-    copy_file:
-      source: does-not-exist
-      destination: dest
-`),
+	res, err := h.svc.AddWorktree(context.Background(), repo, "feature/a")
+	if err != nil {
+		t.Fatal(err)
 	}
-	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}}
+	h.wantRan(t, res.DirectoryPath, "own\n")
+}
 
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("SyncRepository: %v", err)
+func TestSyncChoosesTheCommandByOriginAndRunsItOnce(t *testing.T) {
+	h := newHarness(t)
+	repo := h.repo(t)
+	h.setMainConfig(bothMarkers)
+	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}, {Number: 2, HeadBranch: "feature/mine"}}
+	claimed := h.adopt(t, "claimed", "feature/mine")
+	orphan := h.adopt(t, "orphan", "feature/orphan")
+
+	h.seedSync(t, repo)
+	h.seedSync(t, repo)
+
+	created := filepath.Join(h.parent, "n-a")
+	for dir, want := range map[string]string{created: "remote\n", claimed: "local\n", orphan: "local\n"} {
+		h.wantState(t, repo, dir, schema.SetupSucceeded)
+		h.wantRan(t, dir, want)
 	}
-	wts, _ := h.db.ListWorktrees(context.Background(), repo.ID)
-	if len(wts) != 1 {
-		t.Fatalf("expected worktree to be kept despite setup failure, got %d", len(wts))
+}
+
+func TestAnOmittedKeyMeansNoSetup(t *testing.T) {
+	h := newHarness(t)
+	repo := h.repo(t)
+	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}}
+	h.setMainConfig("setup:\n  local: echo local >> ran\n")
+	h.seedSync(t, repo)
+	h.wantState(t, repo, filepath.Join(h.parent, "n-a"), schema.SetupSucceeded)
+	h.wantRan(t, filepath.Join(h.parent, "n-a"), "")
+
+	h.setMainConfig("setup:\n  remote: echo remote >> ran\n")
+	res, err := h.svc.AddWorktree(context.Background(), repo, "feature/b")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if wts[0].SetupError == nil {
-		t.Fatal("expected SetupError to be recorded")
+	if res.SetupState != schema.SetupSucceeded {
+		t.Errorf("SetupState = %q, want succeeded", res.SetupState)
 	}
+	h.wantRan(t, res.DirectoryPath, "")
+}
+
+func TestTheBackgroundSyncRunsAllowedSetup(t *testing.T) {
+	h := newHarness(t)
+	repo := h.repo(t)
+	h.setMainConfig(bothMarkers)
+	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}, {Number: 2, HeadBranch: "feature/b"}}
+	h.git.onAdd = func(dir string) {
+		if filepath.Base(dir) == "n-b" {
+			writeConfig(t, dir, "setup: echo other >> ran\n")
+		}
+	}
+	syncAll(context.Background(), h.svc, h.db)
+	h.wantState(t, repo, filepath.Join(h.parent, "n-a"), schema.SetupSucceeded)
+	h.wantState(t, repo, filepath.Join(h.parent, "n-b"), schema.SetupUntrusted)
+}
+
+func TestInitLeavesAdoptedWorktreesForTheNextSync(t *testing.T) {
+	h := newHarness(t)
+	h.setMainConfig(bothMarkers)
+	dir := h.adopt(t, "orphan", "feature/orphan")
+	repo, _, err := h.svc.InitRepository(context.Background(), filepath.Join(h.parent, "n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wantState(t, repo, dir, schema.SetupPending)
+	h.wantRan(t, dir, "")
+	h.seedSync(t, repo)
+	h.wantState(t, repo, dir, schema.SetupSucceeded)
+	h.wantRan(t, dir, "local\n")
+}
+
+func TestAFailedSetupIsKeptReportedAndNotRetried(t *testing.T) {
+	h := newHarness(t)
+	repo := h.repo(t)
+	h.setMainConfig("setup: |\n  echo tried >> ran\n  false\n  echo later >> ran\n")
+	dir := h.adopt(t, "orphan", "feature/orphan")
+	h.seedSync(t, repo)
+	h.seedSync(t, repo)
+	h.wantState(t, repo, dir, schema.SetupFailed)
+	h.wantRan(t, dir, "tried\n")
 
 	views, err := h.svc.WorktreeViews(context.Background(), repo)
-	if err != nil {
-		t.Fatalf("WorktreeViews: %v", err)
+	if err != nil || len(views) != 1 {
+		t.Fatalf("WorktreeViews = %v, %v", views, err)
 	}
-	if len(views) != 1 {
-		t.Fatalf("expected 1 view, got %d", len(views))
-	}
-	if !views[0].Status.NeedsReconciliation {
-		t.Error("expected NeedsReconciliation = true after setup failure")
-	}
-	if views[0].Status.Note == "" {
-		t.Error("expected a non-empty reconciliation note naming the failed step")
+	if st := views[0].Status; !st.NeedsReconciliation || !strings.Contains(st.Note, "setup: local command failed") {
+		t.Errorf("status = %+v, want the failure flagged", st)
 	}
 }
 
-// copyEnvConfig is the trusted-config fixture the adoption tests share: a
-// single copy-file step lifting .env out of the main checkout.
-func copyEnvConfig(t *testing.T, h *harness, repo *schema.Repository) {
-	t.Helper()
-	if err := os.MkdirAll(repo.LocalPath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo.LocalPath, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: []byte(`
-steps:
-  - type: copy-file
-    copy_file:
-      source: .env
-      destination: .env
-`),
-	}
-}
-
-// A directory checked out by hand and claimed by an open PR is adopted rather
-// than created, but it is still newly tracked, so setup steps must run.
-func TestAdoptedWorktreeRunsSetupSteps(t *testing.T) {
+func TestAnInterruptedSetupStaysPending(t *testing.T) {
 	h := newHarness(t)
 	repo := h.repo(t)
-	copyEnvConfig(t, h, repo)
-	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/x"}}
+	h.setMainConfig("setup: |\n  echo started >> ran\n  test -e resume || exec sleep 30\n")
+	dir := h.adopt(t, "orphan", "feature/orphan")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := h.svc.SyncRepository(ctx, repo, nil)
+		done <- err
+	}()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "ran")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("sync finished early: %v", err)
+		default:
+		}
+	}
+	h.wantState(t, repo, dir, schema.SetupPending)
+	cancel()
+	<-done
+	h.wantState(t, repo, dir, schema.SetupPending)
 
-	existing := filepath.Join(h.parent, "hand-checkout")
-	if err := mkWorktreeDir(existing); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "resume"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.git.worktrees = []worktree.Ref{{Dir: existing, Branch: "feature/x"}}
+	h.seedSync(t, repo)
+	h.wantState(t, repo, dir, schema.SetupSucceeded)
+}
 
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("SyncRepository: %v", err)
+func TestSetupSkipsAMissingDirectory(t *testing.T) {
+	h := newHarness(t)
+	repo := h.repo(t)
+	h.setMainConfig(bothMarkers)
+	dir := filepath.Join(h.parent, "gone")
+	if err := h.db.CreateWorktree(context.Background(), &schema.Worktree{
+		RepositoryID: repo.ID, BranchName: "gone", DirectoryPath: dir,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	got, err := os.ReadFile(filepath.Join(existing, ".env"))
-	if err != nil {
-		t.Fatalf("setup steps did not run on the adopted worktree: %v", err)
+	if err := h.svc.runOutstandingSetups(context.Background(), repo); err != nil {
+		t.Fatal(err)
 	}
-	if string(got) != "SECRET=1\n" {
-		t.Errorf("copied content = %q", got)
+	h.wantState(t, repo, dir, schema.SetupPending)
+}
+
+func TestInvalidConfigsFailSetup(t *testing.T) {
+	for name, main := range map[string]string{"old": "steps: []\n", "invalid": "setup: 3\n"} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			repo := h.repo(t)
+			h.setMainConfig(main)
+			res, err := h.svc.AddWorktree(context.Background(), repo, "feature/a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.SetupState != schema.SetupFailed || !strings.Contains(res.SetupError, "setup") {
+				t.Errorf("setup = %q (%s), want failed", res.SetupState, res.SetupError)
+			}
+		})
 	}
 }
 
-// An orphan — checked out by hand with no open PR asking for its branch — is
-// adopted too, and gets the same setup treatment. A second sync sees an
-// already-tracked row and must not run the steps again.
-func TestAdoptedOrphanRunsSetupStepsOnceOnly(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	copyEnvConfig(t, h, repo)
-
-	existing := filepath.Join(h.parent, "orphan")
-	if err := mkWorktreeDir(existing); err != nil {
-		t.Fatal(err)
-	}
-	h.git.worktrees = []worktree.Ref{{Dir: existing, Branch: "feature/orphan"}}
-
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("SyncRepository: %v", err)
-	}
-	dest := filepath.Join(existing, ".env")
-	if _, err := os.Stat(dest); err != nil {
-		t.Fatalf("setup steps did not run on the adopted orphan: %v", err)
-	}
-
-	if err := os.Remove(dest); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("second SyncRepository: %v", err)
-	}
-	if _, err := os.Stat(dest); !os.IsNotExist(err) {
-		t.Error("setup steps re-ran on an already-tracked worktree")
+func TestAnUnreadableDefaultBranchLeavesSetupPending(t *testing.T) {
+	broken := errors.New("fatal: bad object")
+	for name, breakGit := range map[string]func(*fakeGit){
+		"show":           func(g *fakeGit) { g.showFileErr = broken },
+		"default branch": func(g *fakeGit) { g.defaultBranchErr = broken },
+	} {
+		for _, own := range []string{"", "setup: echo own >> ran\n"} {
+			t.Run(name+own, func(t *testing.T) {
+				h := newHarness(t)
+				repo := h.repo(t)
+				breakGit(h.git)
+				h.git.onAdd = func(dir string) {
+					if own != "" {
+						writeConfig(t, dir, own)
+					}
+				}
+				res, err := h.svc.AddWorktree(context.Background(), repo, "feature/a")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.SetupState != schema.SetupPending || !strings.Contains(res.SetupError, broken.Error()) {
+					t.Errorf("setup = %q (%s), want pending with the cause", res.SetupState, res.SetupError)
+				}
+				h.wantRan(t, res.DirectoryPath, "")
+			})
+		}
 	}
 }
 
-// The whole point of the preserve-existing rule: the user checked this
-// directory out by hand and tuned its (gitignored, so unrecoverable) .env.
-// Adoption must not silently overwrite it with the main checkout's copy.
-func TestAdoptionDoesNotOverwriteExistingFiles(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	copyEnvConfig(t, h, repo)
-
-	existing := filepath.Join(h.parent, "hand-tuned")
-	if err := mkWorktreeDir(existing); err != nil {
-		t.Fatal(err)
-	}
-	dest := filepath.Join(existing, ".env")
-	const mine = "SECRET=my-own-value\n"
-	if err := os.WriteFile(dest, []byte(mine), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.git.worktrees = []worktree.Ref{{Dir: existing, Branch: "feature/tuned"}}
-
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("SyncRepository: %v", err)
-	}
-	got, err := os.ReadFile(dest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != mine {
-		t.Errorf("adoption overwrote the user's file: got %q, want %q", got, mine)
+func TestSetupReceivesBothPaths(t *testing.T) {
+	for name, pr := range map[string]bool{"local": false, "remote": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			repo := h.repo(t)
+			h.setMainConfig("setup: printf '%s|%s' \"$LUMBERJACK_REPOSITORY_PATH\" \"$LUMBERJACK_WORKTREE_PATH\" > ran\n")
+			dir := filepath.Join(h.parent, "n-a")
+			if pr {
+				h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}}
+				h.seedSync(t, repo)
+			} else if _, err := h.svc.AddWorktree(context.Background(), repo, "feature/a"); err != nil {
+				t.Fatal(err)
+			}
+			h.wantRan(t, dir, repo.LocalPath+"|"+dir)
+		})
 	}
 }
 
-// A setup failure during adoption is surfaced on the worktree's reconciliation
-// status, but the sync still succeeds and the worktree is kept — the same
-// fail-fast-but-keep contract createWorktree has.
-func TestAdoptionSetupFailureIsRecordedButKeepsWorktree(t *testing.T) {
+func TestWorktreeSetupForAnUntrackedDirectoryIsLocal(t *testing.T) {
 	h := newHarness(t)
 	repo := h.repo(t)
-	// A copy-file step whose source does not exist in the main checkout, so the
-	// step fails without needing consent or a subprocess.
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: []byte(`
-steps:
-  - type: copy-file
-    copy_file:
-      source: nonexistent.env
-      destination: .env
-`),
-	}
-
-	existing := filepath.Join(h.parent, "will-fail")
-	if err := mkWorktreeDir(existing); err != nil {
-		t.Fatal(err)
-	}
-	h.git.worktrees = []worktree.Ref{{Dir: existing, Branch: "feature/fails"}}
-
-	if _, _, err := h.svc.SyncRepository(context.Background(), repo, nil); err != nil {
-		t.Fatalf("a setup failure must not fail the sync: %v", err)
-	}
-
-	rows, err := h.svc.db.ListWorktrees(context.Background(), repo.ID)
+	h.setMainConfig(bothMarkers)
+	dir := t.TempDir()
+	ws, err := h.svc.WorktreeSetup(context.Background(), repo, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 {
-		t.Fatalf("adopted worktree count = %d, want 1 (a setup failure must not drop it)", len(rows))
+	if ws.Plan.Kind != setup.Local || ws.Worktree.DirectoryPath != dir || !ws.Plan.Trusted {
+		t.Errorf("setup = %+v", ws)
 	}
-	if rows[0].SetupError == nil || *rows[0].SetupError == "" {
-		t.Error("expected the setup failure to be recorded on the adopted worktree row")
-	}
-}
-
-func TestGetSetupStepsUntrustedWhenNeverConsented(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	raw := []byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: echo hi
-`)
-	h.git.configFiles = map[string][]byte{trustedRef("origin", "main") + ":" + setup.ConfigFileName: raw}
-
-	steps, err := h.svc.GetSetupSteps(context.Background(), repo)
-	if err != nil {
-		t.Fatalf("GetSetupSteps: %v", err)
-	}
-	if !steps.IsDefined || steps.IsTrusted {
-		t.Errorf("steps = %+v, want defined and untrusted", steps)
-	}
-	if steps.CurrentChecksum != setup.Fingerprint(raw) || len(steps.TrustedChecksums) != 0 {
-		t.Errorf("checksums = %v / %q", steps.TrustedChecksums, steps.CurrentChecksum)
-	}
-	if len(steps.Steps) != 1 || steps.Steps[0] != "echo hi" {
-		t.Errorf("Steps = %v", steps.Steps)
+	if err := h.svc.RecordSetupResult(context.Background(), repo, dir, nil); err != nil {
+		t.Errorf("RecordSetupResult: %v", err)
 	}
 }
 
-func TestSetSetupConsentTrustsAndConfigChangeUntrusts(t *testing.T) {
+func TestWorktreeSetupFollowsSymlinksToATrackedWorktree(t *testing.T) {
 	h := newHarness(t)
 	repo := h.repo(t)
-	raw := []byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: echo hi
-`)
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: raw,
-	}
-
-	accepted, err := h.svc.SetSetupConsent(context.Background(), repo, setup.Fingerprint(raw))
-	if err != nil {
-		t.Fatalf("SetSetupConsent: %v", err)
-	}
-	if !accepted {
-		t.Fatal("expected the current checksum to be accepted")
-	}
-	steps, err := h.svc.GetSetupSteps(context.Background(), repo)
-	if err != nil {
-		t.Fatalf("GetSetupSteps: %v", err)
-	}
-	if !steps.IsTrusted {
-		t.Error("expected the steps to be trusted after consent")
-	}
-
-	changed := []byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: echo changed
-`)
-	h.git.configFiles[trustedRef("origin", "main")+":"+setup.ConfigFileName] = changed
-	steps, err = h.svc.GetSetupSteps(context.Background(), repo)
-	if err != nil {
-		t.Fatalf("GetSetupSteps: %v", err)
-	}
-	if steps.IsTrusted {
-		t.Error("expected the steps to be untrusted again after the config changed")
-	}
-	if !slices.Contains(steps.TrustedChecksums, setup.Fingerprint(raw)) {
-		t.Error("the previously trusted checksum must stay trusted")
-	}
-}
-
-func TestTrustSetupStepsAcceptsAChecksumThatIsNotCurrent(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	local := setup.Fingerprint([]byte("steps: []\n"))
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: []byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: echo hi
-`),
-	}
-
-	if err := h.svc.TrustSetupSteps(context.Background(), repo, local); err != nil {
-		t.Fatalf("TrustSetupSteps: %v", err)
-	}
-	steps, err := h.svc.GetSetupSteps(context.Background(), repo)
-	if err != nil {
-		t.Fatalf("GetSetupSteps: %v", err)
-	}
-	if !slices.Contains(steps.TrustedChecksums, local) {
-		t.Errorf("TrustedChecksums = %v, want the worktree's own checksum", steps.TrustedChecksums)
-	}
-	if steps.IsTrusted {
-		t.Error("trusting another config must not make the default branch's trusted")
-	}
-}
-
-func TestSetSetupConsentRejectsAStaleChecksum(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	raw := []byte(`
-steps:
-  - type: run-command
-    run_command:
-      command: echo hi
-`)
-	h.git.configFiles = map[string][]byte{
-		trustedRef("origin", "main") + ":" + setup.ConfigFileName: raw,
-	}
-
-	accepted, err := h.svc.SetSetupConsent(context.Background(), repo, setup.Fingerprint([]byte("steps: []\n")))
-	if err != nil {
-		t.Fatalf("SetSetupConsent: %v", err)
-	}
-	if accepted {
-		t.Fatal("a checksum that is not current must be rejected")
-	}
-	trusted, err := h.db.TrustedSetupChecksums(context.Background(), repo.ID)
-	if err != nil {
+	h.setMainConfig(bothMarkers)
+	h.gh.prs = []github.PR{{Number: 1, HeadBranch: "feature/a"}}
+	h.seedSync(t, repo)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(h.parent, "n-a"), link); err != nil {
 		t.Fatal(err)
 	}
-	if len(trusted) != 0 {
-		t.Errorf("trusted = %v, want nothing recorded", trusted)
+	ws, err := h.svc.WorktreeSetup(context.Background(), repo, link)
+	if err != nil || ws.Plan.Kind != setup.Remote {
+		t.Errorf("kind = %q, err = %v, want the tracked worktree's remote command", ws.Plan.Kind, err)
 	}
 }
 
-func TestGetSetupStepsNoConfigIsTrusted(t *testing.T) {
+func TestRecordSetupResult(t *testing.T) {
 	h := newHarness(t)
 	repo := h.repo(t)
-
-	steps, err := h.svc.GetSetupSteps(context.Background(), repo)
-	if err != nil {
-		t.Fatalf("GetSetupSteps: %v", err)
+	dir := h.adopt(t, "orphan", "feature/orphan")
+	h.setMainConfig("setup: false\n")
+	h.seedSync(t, repo)
+	h.wantState(t, repo, dir, schema.SetupFailed)
+	if err := h.svc.RecordSetupResult(context.Background(), repo, dir, nil); err != nil {
+		t.Fatal(err)
 	}
-	if steps.IsDefined || !steps.IsTrusted || len(steps.Steps) != 0 {
-		t.Errorf("steps = %+v, want undefined, trusted and empty", steps)
+	h.wantState(t, repo, dir, schema.SetupSucceeded)
+	reason := "exit status 2"
+	if err := h.svc.RecordSetupResult(context.Background(), repo, dir, &reason); err != nil {
+		t.Fatal(err)
+	}
+	h.wantState(t, repo, dir, schema.SetupFailed)
+	if row := h.worktreeRow(t, repo, dir); row.SetupError == nil || *row.SetupError != reason {
+		t.Errorf("SetupError = %v, want %q", row.SetupError, reason)
 	}
 }
 
 func TestApplySetupError(t *testing.T) {
-	clean := worktree.Status{}
-	applySetupError(&clean, nil)
-	empty := ""
-	applySetupError(&clean, &empty)
-	if clean.NeedsReconciliation || clean.Note != "" {
-		t.Errorf("status = %+v, want it untouched", clean)
+	reason := "exit status 1"
+	for _, state := range []schema.SetupState{schema.SetupPending, schema.SetupUntrusted, schema.SetupSucceeded} {
+		st := worktree.Status{}
+		applySetupError(&st, &schema.Worktree{SetupState: state, SetupError: &reason})
+		if st.NeedsReconciliation || st.Note != "" {
+			t.Errorf("%s: status = %+v, want it untouched", state, st)
+		}
 	}
-
-	msg := "copy-file failed: permission denied"
-	only := worktree.Status{}
-	applySetupError(&only, &msg)
-	if !only.NeedsReconciliation || only.Note != "setup: "+msg {
-		t.Errorf("status = %+v, want the setup failure as the note", only)
-	}
-
-	both := worktree.Status{NeedsReconciliation: true, Note: "uncommitted changes"}
-	applySetupError(&both, &msg)
-	if both.Note != "uncommitted changes; setup: "+msg {
-		t.Errorf("note = %q, want both reasons", both.Note)
-	}
-}
-
-func TestSetupStepsReportAnUnreadableConfig(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	h.git.showFileErr = errors.New("fatal: not a valid object name")
-
-	res, err := h.svc.AddWorktree(context.Background(), repo, "feature/x")
-	if err != nil {
-		t.Fatalf("AddWorktree: %v", err)
-	}
-	if !strings.Contains(res.SetupError, setup.ConfigFileName) {
-		t.Errorf("SetupError = %q, want it to name the config it could not load", res.SetupError)
-	}
-	if wts, _ := h.db.ListWorktrees(context.Background(), repo.ID); len(wts) != 1 {
-		t.Errorf("worktrees = %d, want the worktree kept", len(wts))
-	}
-}
-
-func TestGetSetupStepsReportsAnUnresolvableDefaultBranch(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	h.git.defaultBranchErr = errors.New("fatal: no upstream configured")
-
-	_, err := h.svc.GetSetupSteps(context.Background(), repo)
-	if err == nil || !strings.Contains(err.Error(), "determining default branch") {
-		t.Errorf("err = %v, want the default-branch failure", err)
-	}
-}
-
-func TestGetSetupStepsReportsAnUnparsableConfig(t *testing.T) {
-	h := newHarness(t)
-	repo := h.repo(t)
-	h.git.configFiles = map[string][]byte{
-		"origin/main:" + setup.ConfigFileName: []byte("steps: [: not yaml"),
-	}
-
-	if _, err := h.svc.GetSetupSteps(context.Background(), repo); err == nil {
-		t.Error("expected an error parsing a malformed config")
+	st := worktree.Status{Note: "uncommitted changes"}
+	applySetupError(&st, &schema.Worktree{SetupState: schema.SetupFailed, SetupError: &reason})
+	if !st.NeedsReconciliation || st.Note != "uncommitted changes; setup: "+reason {
+		t.Errorf("status = %+v, want both reasons", st)
 	}
 }

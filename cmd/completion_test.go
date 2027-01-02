@@ -126,36 +126,3 @@ func TestCompleteInitFiltersDirectories(t *testing.T) {
 		t.Errorf("out = %q, want no completion once a path is given", out)
 	}
 }
-
-func TestCompleteSetupRemove(t *testing.T) {
-	setupRepo(t)
-	if _, err := run(t, "", "setup-steps", "add", "make setup"); err != nil {
-		t.Fatalf("setup-steps add: %v", err)
-	}
-	out, err := run(t, "", cobra.ShellCompRequestCmd, "setup-steps", "remove", "")
-	if err != nil {
-		t.Fatalf("__complete setup-steps remove: %v", err)
-	}
-	if !strings.Contains(out, "make setup") {
-		t.Errorf("out = %q, want the configured command suggested", out)
-	}
-
-	out, err = run(t, "", cobra.ShellCompRequestCmd, "setup-steps", "remove", "make setup", "")
-	if err != nil {
-		t.Fatalf("__complete setup-steps remove COMMAND: %v", err)
-	}
-	if strings.Contains(out, "make setup") {
-		t.Errorf("out = %q, want no suggestion once COMMAND is given", out)
-	}
-}
-
-func TestCompleteSetupRemoveOutsideARepository(t *testing.T) {
-	t.Chdir(t.TempDir())
-	out, err := run(t, "", cobra.ShellCompRequestCmd, "setup-steps", "remove", "")
-	if err != nil {
-		t.Fatalf("__complete setup-steps remove: %v", err)
-	}
-	if !strings.Contains(out, "ShellCompDirectiveNoFileComp") {
-		t.Errorf("out = %q, want no suggestions with no config to read", out)
-	}
-}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ceilingfish/lumberjack/internal/database"
 	"github.com/ceilingfish/lumberjack/internal/database/schema"
+	"github.com/ceilingfish/lumberjack/internal/setup"
 	lumberjackv1 "github.com/ceilingfish/lumberjack/pkg/client/lumberjack/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -61,10 +62,8 @@ func (s *Server) InitRepository(ctx context.Context, req *lumberjackv1.InitRepos
 	for i, c := range adopted {
 		adoptedPB[i] = toProtoChange(c)
 	}
-	pb := toProtoRepository(repo)
-	s.decorateSetupSteps(ctx, pb, repo)
 	return &lumberjackv1.InitRepositoryResponse{
-		Repository:  pb,
+		Repository:  toProtoRepository(repo),
 		Adopted:     adoptedPB,
 		SshKeychain: toProtoSSHKeychain(s.svc.SSHKeychain(ctx, repo)),
 	}, nil
@@ -79,7 +78,6 @@ func (s *Server) ListRepositories(ctx context.Context, _ *lumberjackv1.ListRepos
 	out := make([]*lumberjackv1.Repository, len(repos))
 	for i := range repos {
 		out[i] = toProtoRepository(&repos[i])
-		s.decorateSetupSteps(ctx, out[i], &repos[i])
 	}
 	return &lumberjackv1.ListRepositoriesResponse{Repositories: out}, nil
 }
@@ -90,65 +88,91 @@ func (s *Server) GetRepository(ctx context.Context, req *lumberjackv1.GetReposit
 	if err != nil {
 		return nil, toStatus(err)
 	}
+	setups, err := s.svc.OutstandingSetups(ctx, repo)
+	if err != nil {
+		return nil, toStatus(err)
+	}
 	pb := toProtoRepository(repo)
-	s.decorateSetupSteps(ctx, pb, repo)
+	pb.OutstandingSetups = toProtoWorktreeSetups(repo, setups)
 	return &lumberjackv1.GetRepositoryResponse{Repository: pb}, nil
 }
 
-func (s *Server) decorateSetupSteps(ctx context.Context, pb *lumberjackv1.Repository, repo *schema.Repository) {
-	steps, err := s.svc.GetSetupSteps(ctx, repo)
+func (s *Server) ListOutstandingSetups(ctx context.Context, req *lumberjackv1.ListOutstandingSetupsRequest) (*lumberjackv1.ListOutstandingSetupsResponse, error) {
+	repos, err := s.resolveScope(ctx, req.GetRepository())
 	if err != nil {
-		return
+		return nil, err
 	}
-	pb.SetupSteps = &lumberjackv1.SetupSteps{
-		IsDefined:        steps.IsDefined,
-		TrustedChecksums: steps.TrustedChecksums,
-		CurrentChecksum:  steps.CurrentChecksum,
-		IsTrusted:        steps.IsTrusted,
-		Steps:            steps.Steps,
+	resp := &lumberjackv1.ListOutstandingSetupsResponse{}
+	for _, repo := range repos {
+		setups, err := s.svc.OutstandingSetups(ctx, repo)
+		if err != nil {
+			return nil, toStatus(err)
+		}
+		resp.Setups = append(resp.Setups, toProtoWorktreeSetups(repo, setups)...)
 	}
+	return resp, nil
+}
+
+func (s *Server) GetWorktreeSetup(ctx context.Context, req *lumberjackv1.GetWorktreeSetupRequest) (*lumberjackv1.GetWorktreeSetupResponse, error) {
+	repo, err := s.setupRepository(ctx, req.GetRepository(), "directory_path", req.GetDirectoryPath())
+	if err != nil {
+		return nil, err
+	}
+	ws, err := s.svc.WorktreeSetup(ctx, repo, req.GetDirectoryPath())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &lumberjackv1.GetWorktreeSetupResponse{Setup: toProtoWorktreeSetup(repo, ws)}, nil
+}
+
+func (s *Server) RecordSetupResult(ctx context.Context, req *lumberjackv1.RecordSetupResultRequest) (*lumberjackv1.RecordSetupResultResponse, error) {
+	repo, err := s.setupRepository(ctx, req.GetRepository(), "directory_path", req.GetDirectoryPath())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.svc.RecordSetupResult(ctx, repo, req.GetDirectoryPath(), req.Error); err != nil {
+		return nil, toStatus(err)
+	}
+	return &lumberjackv1.RecordSetupResultResponse{}, nil
 }
 
 func (s *Server) SetSetupConsent(ctx context.Context, req *lumberjackv1.SetSetupConsentRequest) (*lumberjackv1.SetSetupConsentResponse, error) {
-	pb, accepted, err := s.trustChecksum(ctx, req.GetRepository(), func(repo *schema.Repository) (bool, error) {
-		return s.svc.SetSetupConsent(ctx, repo, req.GetChecksum())
-	})
+	repo, err := s.setupRepository(ctx, req.GetRepository(), "checksum", req.GetChecksum())
 	if err != nil {
 		return nil, err
 	}
-	return &lumberjackv1.SetSetupConsentResponse{Repository: pb, Accepted: accepted}, nil
+	ran, accepted, err := s.svc.SetSetupConsent(ctx, repo, req.GetChecksum(), req.GetDirectoryPath())
+	if err != nil {
+		return nil, toStatus(err)
+	}
+	return &lumberjackv1.SetSetupConsentResponse{
+		Repository: toProtoRepository(repo), Accepted: accepted, Setups: toProtoWorktreeSetups(repo, ran),
+	}, nil
 }
 
 func (s *Server) TrustSetupSteps(ctx context.Context, req *lumberjackv1.TrustSetupStepsRequest) (*lumberjackv1.TrustSetupStepsResponse, error) {
-	if req.GetChecksum() == "" {
-		return nil, status.Error(codes.InvalidArgument, "checksum is required")
-	}
-	pb, _, err := s.trustChecksum(ctx, req.GetRepository(), func(repo *schema.Repository) (bool, error) {
-		return true, s.svc.TrustSetupSteps(ctx, repo, req.GetChecksum())
-	})
+	repo, err := s.setupRepository(ctx, req.GetRepository(), "checksum", req.GetChecksum())
 	if err != nil {
 		return nil, err
 	}
-	return &lumberjackv1.TrustSetupStepsResponse{Repository: pb}, nil
+	if err := s.svc.TrustSetupSteps(ctx, repo, req.GetChecksum()); err != nil {
+		return nil, toStatus(err)
+	}
+	return &lumberjackv1.TrustSetupStepsResponse{Repository: toProtoRepository(repo)}, nil
 }
 
-func (s *Server) trustChecksum(
-	ctx context.Context, ref string, trust func(*schema.Repository) (bool, error),
-) (*lumberjackv1.Repository, bool, error) {
+func (s *Server) setupRepository(ctx context.Context, ref, field, value string) (*schema.Repository, error) {
 	if ref == "" {
-		return nil, false, status.Error(codes.InvalidArgument, "repository is required")
+		return nil, status.Error(codes.InvalidArgument, "repository is required")
+	}
+	if value == "" {
+		return nil, status.Error(codes.InvalidArgument, field+" is required")
 	}
 	repo, err := s.db.FindRepository(ctx, ref)
 	if err != nil {
-		return nil, false, toStatus(err)
+		return nil, toStatus(err)
 	}
-	accepted, err := trust(repo)
-	if err != nil {
-		return nil, false, toStatus(err)
-	}
-	pb := toProtoRepository(repo)
-	s.decorateSetupSteps(ctx, pb, repo)
-	return pb, accepted, nil
+	return repo, nil
 }
 
 // SetLogin sets the gh account a repository operates under.
@@ -291,6 +315,7 @@ func (s *Server) AddWorktree(ctx context.Context, req *lumberjackv1.AddWorktreeR
 		Branch:        res.Branch,
 		BranchCreated: res.BranchCreated,
 		SetupError:    res.SetupError,
+		SetupState:    toProtoSetupState(res.SetupState),
 	}, nil
 }
 
@@ -533,6 +558,8 @@ func toStatus(err error) error {
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, database.ErrRepositoryExists):
 		return status.Error(codes.AlreadyExists, err.Error())
+	case errors.Is(err, setup.ErrInvalid):
+		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, ErrTidyAborted):
 		return status.Error(codes.Aborted, err.Error())
 	default:

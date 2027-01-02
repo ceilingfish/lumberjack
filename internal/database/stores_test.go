@@ -445,7 +445,7 @@ func TestSetWorktreeBranch(t *testing.T) {
 	}
 }
 
-func TestSetWorktreeSetupError(t *testing.T) {
+func TestSetWorktreeSetup(t *testing.T) {
 	c := openTemp(t)
 	ctx := context.Background()
 	repo := newRepo("/a", "a", "A")
@@ -461,23 +461,32 @@ func TestSetWorktreeSetupError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListWorktrees: %v", err)
 	}
+	if list[0].SetupState != schema.SetupPending {
+		t.Fatalf("SetupState = %q, want pending initially", list[0].SetupState)
+	}
 	if list[0].SetupError != nil {
 		t.Fatalf("expected no setup error initially, got %v", list[0].SetupError)
 	}
 
 	msg := "step 2 (run-command): exit status 1"
-	if err := c.SetWorktreeSetupError(ctx, wt.ID, &msg); err != nil {
-		t.Fatalf("SetWorktreeSetupError: %v", err)
+	if err := c.SetWorktreeSetup(ctx, wt.ID, schema.SetupFailed, &msg); err != nil {
+		t.Fatalf("SetWorktreeSetup: %v", err)
 	}
 	list, _ = c.ListWorktrees(ctx, repo.ID)
+	if list[0].SetupState != schema.SetupFailed {
+		t.Errorf("SetupState = %q, want failed", list[0].SetupState)
+	}
 	if list[0].SetupError == nil || *list[0].SetupError != msg {
 		t.Errorf("SetupError = %v, want %q", list[0].SetupError, msg)
 	}
 
-	if err := c.SetWorktreeSetupError(ctx, wt.ID, nil); err != nil {
-		t.Fatalf("SetWorktreeSetupError(nil): %v", err)
+	if err := c.SetWorktreeSetup(ctx, wt.ID, schema.SetupSucceeded, nil); err != nil {
+		t.Fatalf("SetWorktreeSetup(nil): %v", err)
 	}
 	list, _ = c.ListWorktrees(ctx, repo.ID)
+	if list[0].SetupState != schema.SetupSucceeded {
+		t.Errorf("SetupState = %q, want succeeded", list[0].SetupState)
+	}
 	if list[0].SetupError != nil {
 		t.Errorf("SetupError = %v, want nil after clearing", list[0].SetupError)
 	}

@@ -31,10 +31,7 @@ func newStatusCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if err := cli.EmitRepositoryDetail(cmd.OutOrStdout(), format, repo); err != nil {
-					return err
-				}
-				return cli.PromptSetupConsent(ctx, cmd, c, ref, repo)
+				return cli.EmitRepositoryDetail(cmd.OutOrStdout(), format, repo)
 			})
 		},
 	}

@@ -32,9 +32,7 @@ func newInitCmd() *cobra.Command {
 }
 
 // runInit resolves the target path and registers it, reporting the tracking
-// defaults and any worktrees adopted during registration, then prompts for
-// setup-steps consent if the repository's governing `.lumberjack.yml` declares
-// run-command steps not yet consented to.
+// defaults and any worktrees adopted during registration.
 func runInit(cmd *cobra.Command, args []string) error {
 	path := "."
 	if len(args) == 1 {
@@ -71,9 +69,6 @@ func runInit(cmd *cobra.Command, args []string) error {
 		}
 		// A branch/PR/action table of the worktrees adopted during registration.
 		if err := cli.RenderWorktreeChanges(out, adopted, format == present.Color); err != nil {
-			return err
-		}
-		if err := cli.PromptSetupConsent(ctx, cmd, c, repo.GetDirPrefix(), repo); err != nil {
 			return err
 		}
 		return cli.PromptSSHKeychain(cmd, true, resp.GetSshKeychain())

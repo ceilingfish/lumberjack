@@ -223,22 +223,98 @@ Run `lumberjack <command> --help` for full details on any of these.
 | `lumberjack delete NAME`                                                                                     | Stop tracking a repository — removes it and its worktrees from the database only (nothing on disk or GitHub).                                                                                                                                                                                                                                                                                        |
 | `lumberjack list`                                                                                            | List every tracked repository.                                                                                                                                                                                                                                                                                                                                                                       |
 | `lumberjack status [--repository NAME]`                                                                      | Last-sync detail for the repo in the current dir, or the named one.                                                                                                                                                                                                                                                                                                                                  |
-| `lumberjack sync [--repository NAME]`                                                                        | Reconcile worktrees for the repo in the current dir, or the named one, now. Runs the repo's setup steps against every worktree it newly tracks — created or adopted.                                                                                                                                                                                                                                 |
+| `lumberjack sync [--repository NAME]`                                                                        | Reconcile worktrees for the repo in the current dir, or the named one, now. Runs the repo's [setup command](#setting-up-new-worktrees) in every worktree still waiting for it, asking first if the command differs from the main branch's.                                                                                                                                                           |
 | `lumberjack sync-all`                                                                                        | Sync **all** tracked repositories.                                                                                                                                                                                                                                                                                                                                                                   |
 | `lumberjack tidy [--repository NAME] [--worktree BRANCH_OR_DIR] [--dry-run] [--lock-strategy STRATEGY]`      | Move worktrees that aren't in their idiomatic location (`<worktrees dir>/<name>-<branch slug>`) back into it. `--worktree` narrows it to one; `--dry-run` reports without moving. A locked worktree is prompted about — unlock it for the move and lock it again (default), skip it, delete the lock, or abort — and `--lock-strategy skip\|unlock\|delete\|abort` answers for all of them up front. |
 | `lumberjack worktrees [--repository NAME]`                                                                   | List worktrees for the repo in the current dir, or the named one.                                                                                                                                                                                                                                                                                                                                    |
-| `lumberjack worktree add BRANCH [--repository NAME]`                                                         | Create a worktree for `BRANCH` in the conventional location and run the repo's setup steps. Creates the branch off the default branch if it doesn't exist yet.                                                                                                                                                                                                                                       |
+| `lumberjack worktree add BRANCH [--repository NAME]`                                                         | Create a worktree for `BRANCH` in the conventional location and run the repo's [setup command](#setting-up-new-worktrees) in it. Creates the branch off the default branch if it doesn't exist yet.                                                                                                                                                                                                  |
 | `lumberjack worktree delete BRANCH_OR_DIR [--repository NAME]`                                               | Delete a worktree (prompts if it would lose commits; `--force` to skip).                                                                                                                                                                                                                                                                                                                             |
 | `lumberjack set-login [LOGIN] [--repository NAME]`                                                           | Set the `gh` account for the repo in the current dir, or the named one.                                                                                                                                                                                                                                                                                                                              |
 | `lumberjack set-authorship mine\|theirs\|auto [--worktree BRANCH_OR_DIR] [--repository NAME]`                | Mark a worktree as yours or someone else's, overriding the derived authorship; `auto` clears the override. Defaults to the worktree containing the current dir.                                                                                                                                                                                                                                      |
-| `lumberjack setup-steps add/remove/list COMMAND`                                                             | Manage the current worktree's `.lumberjack.yml` run-command setup steps.                                                                                                                                                                                                                                                                                                                             |
-| `lumberjack setup-steps run`                                                                                 | Run the current worktree's setup steps now — inherits the main checkout's `.lumberjack.yml` unless the worktree has its own. Run-commands matching the default branch's config run straight away; a locally edited config's commands are shown and confirmed first.                                                                                                                                  |
-| `lumberjack setup-steps trust`                                                                               | Record this worktree's `.lumberjack.yml` checksum as one you have agreed to run, so it stops asking. Every trusted version stays trusted.                                                                                                                                                                                                                                                            |
+| `lumberjack setup-steps run`                                                                                 | Run the current worktree's setup command now, including again after a failure. Asks first if the command isn't trusted.                                                                                                                                                                                                                                                                              |
+| `lumberjack setup-steps trust`                                                                               | Trust this worktree's `.lumberjack.yml` without running it, so Lumberjack stops asking about it. Every trusted version stays trusted.                                                                                                                                                                                                                                                                |
 | `lumberjack install [--cli-only\|--daemon-only] [--force] [--autocomplete-shell <shell>\|--no-autocomplete]` | Install the CLI and/or daemon (see [Installation](#installation)).                                                                                                                                                                                                                                                                                                                                   |
 | `lumberjack uninstall [--cli-only\|--daemon-only]`                                                           | Reverse `install`.                                                                                                                                                                                                                                                                                                                                                                                   |
 | `lumberjack daemon start/stop/status`                                                                        | Manage the daemon's lifecycle once installed.                                                                                                                                                                                                                                                                                                                                                        |
 
 `--repository NAME` resolves against a repository's name or its local path; omit it to target the tracked repository at the current working directory.
+
+### Setting up new worktrees
+
+Add a `.lumberjack.yml` to your repository to run a command in each new worktree:
+
+```yaml
+setup: |
+  mise install --yes
+  npm ci
+```
+
+To treat your own worktrees differently from the ones created for pull requests,
+use `local` and `remote` instead:
+
+```yaml
+setup:
+  local: |
+    test -e .env.local || cp "$LUMBERJACK_REPOSITORY_PATH/.env.local" .
+    mise install --yes
+  remote: mise install --yes
+```
+
+- `remote` runs in worktrees a sync created for an open pull request, including
+  your own. `local` runs in all others: those made by `worktree add`, and those you
+  made by hand that Lumberjack picked up later.
+- Leave a key out and that kind of worktree gets no setup.
+- The command runs with `sh` from the worktree's root and stops at the first line
+  that fails.
+
+Two variables are added to the command's environment:
+
+| Variable                     | Value                                     |
+| ---------------------------- | ----------------------------------------- |
+| `LUMBERJACK_REPOSITORY_PATH` | Full path to the repository's main checkout |
+| `LUMBERJACK_WORKTREE_PATH`   | Full path to the worktree being set up    |
+
+Setup runs once per worktree. If it fails, the worktree is kept and flagged; fix the
+problem, then run `lumberjack setup-steps run` in it.
+
+> [!WARNING]
+> Setup also runs in worktrees you made yourself, so a command that overwrites files
+> will overwrite yours. Use `cp -n`, or check first as in the example above. Some
+> versions of `cp -n`, including the one in macOS, report a failure when the file
+> exists, which stops setup; `test -e FILE || cp ...` doesn't.
+
+#### When Lumberjack asks before running setup
+
+Lumberjack uses the worktree's own `.lumberjack.yml`, then the main checkout's, then
+the default branch's: the first one it finds. It runs the command without asking if:
+
+- it's the same as the default branch's command for that kind of worktree;
+- it's a `local` command and is the same as your main checkout's; or
+- you've already trusted that exact file.
+
+Otherwise `sync`, `sync-all`, `worktree add` and `setup-steps run` show you the command
+and how it differs from the main branch's, and ask. If you say no, the worktree is still
+created but nothing runs in it. The daemon's hourly sync never asks; it flags the
+worktree so you can review it with `lumberjack sync`.
+
+> [!WARNING]
+> Only the setup command itself is compared. A pull request can change what an
+> unchanged command does: `npm ci` runs install scripts from the pull request's
+> `package.json`, and `make setup` runs its `Makefile`. If you don't trust everyone who
+> can open pull requests, keep `remote` to commands that don't run code from the
+> branch, or leave it out.
+
+#### Upgrading from `steps`
+
+The older `steps` list (`run-command` and `copy-file`) is no longer supported. A file
+that still has it is reported as a setup failure and nothing runs. Move your commands
+into `setup`, and replace each `copy-file` with a `cp`.
+
+After you upgrade, the first sync runs setup in **every existing worktree**, which can
+overwrite files in ones you're already using. This includes the daemon's hourly sync, so
+check your command is safe to run in them first. Worktrees flagged as failed because of
+an old `steps` file aren't retried; run `lumberjack setup-steps run` in each once you've
+updated it.
 
 ### Using a specific GitHub account
 

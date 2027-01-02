@@ -62,19 +62,18 @@ func noDaemon(t *testing.T) {
 
 type coverStub struct {
 	lumberjackv1.UnimplementedLumberjackServiceServer
-	repos         []*lumberjackv1.Repository
-	repo          *lumberjackv1.Repository
-	worktrees     []*lumberjackv1.Worktree
-	logins        []string
-	deleteRepo    *lumberjackv1.DeleteRepositoryResponse
-	deleteWT      []*lumberjackv1.DeleteWorktreeResponse
-	addWT         *lumberjackv1.AddWorktreeResponse
-	tidyMoves     []*lumberjackv1.TidyMove
-	syncEvents    []*lumberjackv1.SyncResponse
-	adopted       []*lumberjackv1.WorktreeChange
-	err           error
-	setConsentErr error
-	block         time.Duration
+	repos      []*lumberjackv1.Repository
+	repo       *lumberjackv1.Repository
+	worktrees  []*lumberjackv1.Worktree
+	logins     []string
+	deleteRepo *lumberjackv1.DeleteRepositoryResponse
+	deleteWT   []*lumberjackv1.DeleteWorktreeResponse
+	addWT      *lumberjackv1.AddWorktreeResponse
+	tidyMoves  []*lumberjackv1.TidyMove
+	syncEvents []*lumberjackv1.SyncResponse
+	adopted    []*lumberjackv1.WorktreeChange
+	err        error
+	block      time.Duration
 
 	deleteWTCalls int
 }
@@ -172,19 +171,6 @@ func (s *coverStub) InitRepository(ctx context.Context, req *lumberjackv1.InitRe
 	}, nil
 }
 
-func (s *coverStub) SetSetupConsent(ctx context.Context, req *lumberjackv1.SetSetupConsentRequest) (*lumberjackv1.SetSetupConsentResponse, error) {
-	if err := s.wait(ctx); err != nil {
-		return nil, err
-	}
-	if s.setConsentErr != nil {
-		return nil, s.setConsentErr
-	}
-	return &lumberjackv1.SetSetupConsentResponse{
-		Repository: &lumberjackv1.Repository{DirPrefix: req.GetRepository()},
-		Accepted:   true,
-	}, nil
-}
-
 func (s *coverStub) Sync(_ *lumberjackv1.SyncRequest, stream grpc.ServerStreamingServer[lumberjackv1.SyncResponse]) error {
 	if err := s.wait(stream.Context()); err != nil {
 		return err
@@ -195,10 +181,6 @@ func (s *coverStub) Sync(_ *lumberjackv1.SyncRequest, stream grpc.ServerStreamin
 		}
 	}
 	return nil
-}
-
-func pendingSetupSteps(commands ...string) *lumberjackv1.SetupSteps {
-	return &lumberjackv1.SetupSteps{IsDefined: true, CurrentChecksum: "current", Steps: commands}
 }
 
 func onATerminal(t *testing.T) {

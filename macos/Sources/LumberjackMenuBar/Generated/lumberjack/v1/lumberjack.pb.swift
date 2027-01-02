@@ -355,6 +355,52 @@ nonisolated enum Lumberjack_V1_WorktreeAction: SwiftProtobuf.Enum, Swift.CaseIte
 
 }
 
+nonisolated enum Lumberjack_V1_SetupState: SwiftProtobuf.Enum, Swift.CaseIterable {
+  typealias RawValue = Int
+  case unspecified // = 0
+  case pending // = 1
+  case untrusted // = 2
+  case failed // = 3
+  case succeeded // = 4
+  case UNRECOGNIZED(Int)
+
+  init() {
+    self = .unspecified
+  }
+
+  init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unspecified
+    case 1: self = .pending
+    case 2: self = .untrusted
+    case 3: self = .failed
+    case 4: self = .succeeded
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  var rawValue: Int {
+    switch self {
+    case .unspecified: return 0
+    case .pending: return 1
+    case .untrusted: return 2
+    case .failed: return 3
+    case .succeeded: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  static let allCases: [Lumberjack_V1_SetupState] = [
+    .unspecified,
+    .pending,
+    .untrusted,
+    .failed,
+    .succeeded,
+  ]
+
+}
+
 /// LockStrategy is what Tidy does with a misplaced worktree git has locked.
 /// `git worktree move` refuses to move a locked worktree, so one of these must
 /// be chosen before the move can be attempted. The CLI resolves it from
@@ -851,6 +897,7 @@ nonisolated struct Lumberjack_V1_Repository: @unchecked Sendable {
     set {_uniqueStorage()._login = newValue}
   }
 
+  /// NOTE: This field was marked as deprecated in the .proto file.
   var setupSteps: Lumberjack_V1_SetupSteps {
     get {_storage._setupSteps ?? Lumberjack_V1_SetupSteps()}
     set {_uniqueStorage()._setupSteps = newValue}
@@ -860,11 +907,54 @@ nonisolated struct Lumberjack_V1_Repository: @unchecked Sendable {
   /// Clears the value of `setupSteps`. Subsequent reads from it will return its default value.
   mutating func clearSetupSteps() {_uniqueStorage()._setupSteps = nil}
 
+  var outstandingSetups: [Lumberjack_V1_WorktreeSetup] {
+    get {_storage._outstandingSetups}
+    set {_uniqueStorage()._outstandingSetups = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+nonisolated struct Lumberjack_V1_WorktreeSetup: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var repository: String = String()
+
+  var repositoryPath: String = String()
+
+  var branchName: String = String()
+
+  var directoryPath: String = String()
+
+  var state: Lumberjack_V1_SetupState = .unspecified
+
+  var error: String = String()
+
+  var setupKey: String = String()
+
+  var command: String = String()
+
+  var checksum: String = String()
+
+  var configPath: String = String()
+
+  var mainCommand: String = String()
+
+  var mainConfigPath: String = String()
+
+  var otherCommand: String = String()
+
+  var trusted: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
 }
 
 nonisolated struct Lumberjack_V1_SetupSteps: Sendable {
@@ -890,83 +980,124 @@ nonisolated struct Lumberjack_V1_SetupSteps: Sendable {
 /// Worktree is the live view of a local worktree: the stored branch <-> directory
 /// mapping plus reconciliation status computed fresh from git at request time
 /// (never cached — see docs/schema.md "Derived live, not stored").
-nonisolated struct Lumberjack_V1_Worktree: Sendable {
+nonisolated struct Lumberjack_V1_Worktree: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  var branchName: String = String()
+  var branchName: String {
+    get {_storage._branchName}
+    set {_uniqueStorage()._branchName = newValue}
+  }
 
-  var directoryPath: String = String()
+  var directoryPath: String {
+    get {_storage._directoryPath}
+    set {_uniqueStorage()._directoryPath = newValue}
+  }
 
   /// Absent for an orphaned worktree that has outlived its PR.
   var githubPrNumber: Int64 {
-    get {_githubPrNumber ?? 0}
-    set {_githubPrNumber = newValue}
+    get {_storage._githubPrNumber ?? 0}
+    set {_uniqueStorage()._githubPrNumber = newValue}
   }
   /// Returns true if `githubPrNumber` has been explicitly set.
-  var hasGithubPrNumber: Bool {self._githubPrNumber != nil}
+  var hasGithubPrNumber: Bool {_storage._githubPrNumber != nil}
   /// Clears the value of `githubPrNumber`. Subsequent reads from it will return its default value.
-  mutating func clearGithubPrNumber() {self._githubPrNumber = nil}
+  mutating func clearGithubPrNumber() {_uniqueStorage()._githubPrNumber = nil}
 
   var lastSyncedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
-    get {_lastSyncedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
-    set {_lastSyncedAt = newValue}
+    get {_storage._lastSyncedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._lastSyncedAt = newValue}
   }
   /// Returns true if `lastSyncedAt` has been explicitly set.
-  var hasLastSyncedAt: Bool {self._lastSyncedAt != nil}
+  var hasLastSyncedAt: Bool {_storage._lastSyncedAt != nil}
   /// Clears the value of `lastSyncedAt`. Subsequent reads from it will return its default value.
-  mutating func clearLastSyncedAt() {self._lastSyncedAt = nil}
+  mutating func clearLastSyncedAt() {_uniqueStorage()._lastSyncedAt = nil}
 
   /// --- derived live from git, not persisted ---
   /// needs_reconciliation is true when the worktree can't be safely auto-removed
   /// (dirty tree, local-only commits, or otherwise diverged).
-  var needsReconciliation: Bool = false
+  var needsReconciliation: Bool {
+    get {_storage._needsReconciliation}
+    set {_uniqueStorage()._needsReconciliation = newValue}
+  }
 
   /// dirty is true when the working tree has uncommitted changes.
-  var dirty: Bool = false
+  var dirty: Bool {
+    get {_storage._dirty}
+    set {_uniqueStorage()._dirty = newValue}
+  }
 
   /// orphaned is true when the PR has been merged/closed but the worktree was
   /// retained because it still holds unmerged local work.
-  var orphaned: Bool = false
+  var orphaned: Bool {
+    get {_storage._orphaned}
+    set {_uniqueStorage()._orphaned = newValue}
+  }
 
   /// local_only_commits counts commits present locally but not in the merged
   /// remote branch — the count surfaced when confirming a delete.
-  var localOnlyCommits: Int64 = 0
+  var localOnlyCommits: Int64 {
+    get {_storage._localOnlyCommits}
+    set {_uniqueStorage()._localOnlyCommits = newValue}
+  }
 
   /// reconciliation_note is a human-readable summary; empty when in sync.
-  var reconciliationNote: String = String()
+  var reconciliationNote: String {
+    get {_storage._reconciliationNote}
+    set {_uniqueStorage()._reconciliationNote = newValue}
+  }
 
   /// branch_disparity is true when the branch checked out in the directory is
   /// not the branch of its pull request. Such a worktree is never cleaned up
   /// automatically, and no worktree is created for a PR whose branch is checked
   /// out somewhere else.
-  var branchDisparity: Bool = false
+  var branchDisparity: Bool {
+    get {_storage._branchDisparity}
+    set {_uniqueStorage()._branchDisparity = newValue}
+  }
 
   /// checked_out_branch is the branch git reports in the directory, empty for a
   /// detached HEAD. It differs from branch_name exactly when branch_disparity.
-  var checkedOutBranch: String = String()
+  var checkedOutBranch: String {
+    get {_storage._checkedOutBranch}
+    set {_uniqueStorage()._checkedOutBranch = newValue}
+  }
 
-  var authorship: Lumberjack_V1_Authorship = .unspecified
+  var authorship: Lumberjack_V1_Authorship {
+    get {_storage._authorship}
+    set {_uniqueStorage()._authorship = newValue}
+  }
 
   var pullRequest: Lumberjack_V1_PullRequestState {
-    get {_pullRequest ?? Lumberjack_V1_PullRequestState()}
-    set {_pullRequest = newValue}
+    get {_storage._pullRequest ?? Lumberjack_V1_PullRequestState()}
+    set {_uniqueStorage()._pullRequest = newValue}
   }
   /// Returns true if `pullRequest` has been explicitly set.
-  var hasPullRequest: Bool {self._pullRequest != nil}
+  var hasPullRequest: Bool {_storage._pullRequest != nil}
   /// Clears the value of `pullRequest`. Subsequent reads from it will return its default value.
-  mutating func clearPullRequest() {self._pullRequest = nil}
+  mutating func clearPullRequest() {_uniqueStorage()._pullRequest = nil}
 
-  var authorshipOverridden: Bool = false
+  var authorshipOverridden: Bool {
+    get {_storage._authorshipOverridden}
+    set {_uniqueStorage()._authorshipOverridden = newValue}
+  }
+
+  var setupState: Lumberjack_V1_SetupState {
+    get {_storage._setupState}
+    set {_uniqueStorage()._setupState = newValue}
+  }
+
+  var setupError: String {
+    get {_storage._setupError}
+    set {_uniqueStorage()._setupError = newValue}
+  }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
-  fileprivate var _githubPrNumber: Int64? = nil
-  fileprivate var _lastSyncedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
-  fileprivate var _pullRequest: Lumberjack_V1_PullRequestState? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 nonisolated struct Lumberjack_V1_HealthRequest: Sendable {
@@ -1204,6 +1335,8 @@ nonisolated struct Lumberjack_V1_SetSetupConsentRequest: Sendable {
 
   var checksum: String = String()
 
+  var directoryPath: String = String()
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1224,6 +1357,8 @@ nonisolated struct Lumberjack_V1_SetSetupConsentResponse: Sendable {
   mutating func clearRepository() {self._repository = nil}
 
   var accepted: Bool = false
+
+  var setups: [Lumberjack_V1_WorktreeSetup] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1267,6 +1402,100 @@ nonisolated struct Lumberjack_V1_TrustSetupStepsResponse: Sendable {
   init() {}
 
   fileprivate var _repository: Lumberjack_V1_Repository? = nil
+}
+
+nonisolated struct Lumberjack_V1_ListOutstandingSetupsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var repository: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Lumberjack_V1_ListOutstandingSetupsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var setups: [Lumberjack_V1_WorktreeSetup] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Lumberjack_V1_GetWorktreeSetupRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var repository: String = String()
+
+  var directoryPath: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Lumberjack_V1_GetWorktreeSetupResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var setup: Lumberjack_V1_WorktreeSetup {
+    get {_setup ?? Lumberjack_V1_WorktreeSetup()}
+    set {_setup = newValue}
+  }
+  /// Returns true if `setup` has been explicitly set.
+  var hasSetup: Bool {self._setup != nil}
+  /// Clears the value of `setup`. Subsequent reads from it will return its default value.
+  mutating func clearSetup() {self._setup = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _setup: Lumberjack_V1_WorktreeSetup? = nil
+}
+
+nonisolated struct Lumberjack_V1_RecordSetupResultRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var repository: String = String()
+
+  var directoryPath: String = String()
+
+  var error: String {
+    get {_error ?? String()}
+    set {_error = newValue}
+  }
+  /// Returns true if `error` has been explicitly set.
+  var hasError: Bool {self._error != nil}
+  /// Clears the value of `error`. Subsequent reads from it will return its default value.
+  mutating func clearError() {self._error = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _error: String? = nil
+}
+
+nonisolated struct Lumberjack_V1_RecordSetupResultResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
 }
 
 nonisolated struct Lumberjack_V1_ListWorktreesRequest: Sendable {
@@ -1324,10 +1553,9 @@ nonisolated struct Lumberjack_V1_AddWorktreeResponse: Sendable {
   /// from an existing remote or local branch.
   var branchCreated: Bool = false
 
-  /// The setup-step failure, if any. The worktree is created and tracked
-  /// regardless (setup failures are surfaced, not fatal); empty on success or
-  /// when the repository declares no setup steps.
   var setupError: String = String()
+
+  var setupState: Lumberjack_V1_SetupState = .unspecified
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1701,6 +1929,10 @@ nonisolated extension Lumberjack_V1_SyncStatus: SwiftProtobuf._ProtoNameProvidin
 
 nonisolated extension Lumberjack_V1_WorktreeAction: SwiftProtobuf._ProtoNameProviding {
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0WORKTREE_ACTION_UNSPECIFIED\0\u{1}WORKTREE_ACTION_CHECKED_OUT\0\u{1}WORKTREE_ACTION_ADOPTED\0\u{1}WORKTREE_ACTION_UPDATED\0\u{1}WORKTREE_ACTION_DELETED\0\u{1}WORKTREE_ACTION_RETAINED\0")
+}
+
+nonisolated extension Lumberjack_V1_SetupState: SwiftProtobuf._ProtoNameProviding {
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SETUP_STATE_UNSPECIFIED\0\u{1}SETUP_STATE_PENDING\0\u{1}SETUP_STATE_UNTRUSTED\0\u{1}SETUP_STATE_FAILED\0\u{1}SETUP_STATE_SUCCEEDED\0")
 }
 
 nonisolated extension Lumberjack_V1_LockStrategy: SwiftProtobuf._ProtoNameProviding {
@@ -2240,7 +2472,7 @@ nonisolated extension Lumberjack_V1_WorktreeChange: SwiftProtobuf.Message, Swift
 
 nonisolated extension Lumberjack_V1_Repository: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Repository"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}local_path\0\u{3}worktree_parent_dir\0\u{3}dir_prefix\0\u{3}github_owner\0\u{3}github_name\0\u{3}default_remote\0\u{1}host\0\u{3}last_synced_at\0\u{3}last_sync_status\0\u{3}last_sync_error\0\u{3}created_at\0\u{1}login\0\u{4}\u{2}setup_steps\0\u{c}\u{e}\u{1}")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}local_path\0\u{3}worktree_parent_dir\0\u{3}dir_prefix\0\u{3}github_owner\0\u{3}github_name\0\u{3}default_remote\0\u{1}host\0\u{3}last_synced_at\0\u{3}last_sync_status\0\u{3}last_sync_error\0\u{3}created_at\0\u{1}login\0\u{4}\u{2}setup_steps\0\u{3}outstanding_setups\0\u{c}\u{e}\u{1}")
 
   fileprivate class _StorageClass {
     var _id: Int64 = 0
@@ -2257,6 +2489,7 @@ nonisolated extension Lumberjack_V1_Repository: SwiftProtobuf.Message, SwiftProt
     var _createdAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _login: String = String()
     var _setupSteps: Lumberjack_V1_SetupSteps? = nil
+    var _outstandingSetups: [Lumberjack_V1_WorktreeSetup] = []
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2281,6 +2514,7 @@ nonisolated extension Lumberjack_V1_Repository: SwiftProtobuf.Message, SwiftProt
       _createdAt = source._createdAt
       _login = source._login
       _setupSteps = source._setupSteps
+      _outstandingSetups = source._outstandingSetups
     }
   }
 
@@ -2313,6 +2547,7 @@ nonisolated extension Lumberjack_V1_Repository: SwiftProtobuf.Message, SwiftProt
         case 12: try { try decoder.decodeSingularMessageField(value: &_storage._createdAt) }()
         case 13: try { try decoder.decodeSingularStringField(value: &_storage._login) }()
         case 15: try { try decoder.decodeSingularMessageField(value: &_storage._setupSteps) }()
+        case 16: try { try decoder.decodeRepeatedMessageField(value: &_storage._outstandingSetups) }()
         default: break
         }
       }
@@ -2367,6 +2602,9 @@ nonisolated extension Lumberjack_V1_Repository: SwiftProtobuf.Message, SwiftProt
       try { if let v = _storage._setupSteps {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 15)
       } }()
+      if !_storage._outstandingSetups.isEmpty {
+        try visitor.visitRepeatedMessageField(value: _storage._outstandingSetups, fieldNumber: 16)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2390,10 +2628,106 @@ nonisolated extension Lumberjack_V1_Repository: SwiftProtobuf.Message, SwiftProt
         if _storage._createdAt != rhs_storage._createdAt {return false}
         if _storage._login != rhs_storage._login {return false}
         if _storage._setupSteps != rhs_storage._setupSteps {return false}
+        if _storage._outstandingSetups != rhs_storage._outstandingSetups {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lumberjack_V1_WorktreeSetup: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".WorktreeSetup"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}repository\0\u{3}repository_path\0\u{3}branch_name\0\u{3}directory_path\0\u{1}state\0\u{1}error\0\u{3}setup_key\0\u{1}command\0\u{1}checksum\0\u{3}config_path\0\u{3}main_command\0\u{3}main_config_path\0\u{3}other_command\0\u{1}trusted\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.repository) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.repositoryPath) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.branchName) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.directoryPath) }()
+      case 5: try { try decoder.decodeSingularEnumField(value: &self.state) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.error) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.setupKey) }()
+      case 8: try { try decoder.decodeSingularStringField(value: &self.command) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.checksum) }()
+      case 10: try { try decoder.decodeSingularStringField(value: &self.configPath) }()
+      case 11: try { try decoder.decodeSingularStringField(value: &self.mainCommand) }()
+      case 12: try { try decoder.decodeSingularStringField(value: &self.mainConfigPath) }()
+      case 13: try { try decoder.decodeSingularStringField(value: &self.otherCommand) }()
+      case 14: try { try decoder.decodeSingularBoolField(value: &self.trusted) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.repository.isEmpty {
+      try visitor.visitSingularStringField(value: self.repository, fieldNumber: 1)
+    }
+    if !self.repositoryPath.isEmpty {
+      try visitor.visitSingularStringField(value: self.repositoryPath, fieldNumber: 2)
+    }
+    if !self.branchName.isEmpty {
+      try visitor.visitSingularStringField(value: self.branchName, fieldNumber: 3)
+    }
+    if !self.directoryPath.isEmpty {
+      try visitor.visitSingularStringField(value: self.directoryPath, fieldNumber: 4)
+    }
+    if self.state != .unspecified {
+      try visitor.visitSingularEnumField(value: self.state, fieldNumber: 5)
+    }
+    if !self.error.isEmpty {
+      try visitor.visitSingularStringField(value: self.error, fieldNumber: 6)
+    }
+    if !self.setupKey.isEmpty {
+      try visitor.visitSingularStringField(value: self.setupKey, fieldNumber: 7)
+    }
+    if !self.command.isEmpty {
+      try visitor.visitSingularStringField(value: self.command, fieldNumber: 8)
+    }
+    if !self.checksum.isEmpty {
+      try visitor.visitSingularStringField(value: self.checksum, fieldNumber: 9)
+    }
+    if !self.configPath.isEmpty {
+      try visitor.visitSingularStringField(value: self.configPath, fieldNumber: 10)
+    }
+    if !self.mainCommand.isEmpty {
+      try visitor.visitSingularStringField(value: self.mainCommand, fieldNumber: 11)
+    }
+    if !self.mainConfigPath.isEmpty {
+      try visitor.visitSingularStringField(value: self.mainConfigPath, fieldNumber: 12)
+    }
+    if !self.otherCommand.isEmpty {
+      try visitor.visitSingularStringField(value: self.otherCommand, fieldNumber: 13)
+    }
+    if self.trusted != false {
+      try visitor.visitSingularBoolField(value: self.trusted, fieldNumber: 14)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lumberjack_V1_WorktreeSetup, rhs: Lumberjack_V1_WorktreeSetup) -> Bool {
+    if lhs.repository != rhs.repository {return false}
+    if lhs.repositoryPath != rhs.repositoryPath {return false}
+    if lhs.branchName != rhs.branchName {return false}
+    if lhs.directoryPath != rhs.directoryPath {return false}
+    if lhs.state != rhs.state {return false}
+    if lhs.error != rhs.error {return false}
+    if lhs.setupKey != rhs.setupKey {return false}
+    if lhs.command != rhs.command {return false}
+    if lhs.checksum != rhs.checksum {return false}
+    if lhs.configPath != rhs.configPath {return false}
+    if lhs.mainCommand != rhs.mainCommand {return false}
+    if lhs.mainConfigPath != rhs.mainConfigPath {return false}
+    if lhs.otherCommand != rhs.otherCommand {return false}
+    if lhs.trusted != rhs.trusted {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2451,98 +2785,174 @@ nonisolated extension Lumberjack_V1_SetupSteps: SwiftProtobuf.Message, SwiftProt
 
 nonisolated extension Lumberjack_V1_Worktree: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Worktree"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}branch_name\0\u{3}directory_path\0\u{3}github_pr_number\0\u{4}\u{2}last_synced_at\0\u{3}needs_reconciliation\0\u{1}dirty\0\u{1}orphaned\0\u{3}local_only_commits\0\u{3}reconciliation_note\0\u{3}branch_disparity\0\u{3}checked_out_branch\0\u{1}authorship\0\u{3}pull_request\0\u{3}authorship_overridden\0\u{b}created_by\0\u{c}\u{4}\u{1}")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}branch_name\0\u{3}directory_path\0\u{3}github_pr_number\0\u{4}\u{2}last_synced_at\0\u{3}needs_reconciliation\0\u{1}dirty\0\u{1}orphaned\0\u{3}local_only_commits\0\u{3}reconciliation_note\0\u{3}branch_disparity\0\u{3}checked_out_branch\0\u{1}authorship\0\u{3}pull_request\0\u{3}authorship_overridden\0\u{3}setup_state\0\u{3}setup_error\0\u{b}created_by\0\u{c}\u{4}\u{1}")
+
+  fileprivate class _StorageClass {
+    var _branchName: String = String()
+    var _directoryPath: String = String()
+    var _githubPrNumber: Int64? = nil
+    var _lastSyncedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+    var _needsReconciliation: Bool = false
+    var _dirty: Bool = false
+    var _orphaned: Bool = false
+    var _localOnlyCommits: Int64 = 0
+    var _reconciliationNote: String = String()
+    var _branchDisparity: Bool = false
+    var _checkedOutBranch: String = String()
+    var _authorship: Lumberjack_V1_Authorship = .unspecified
+    var _pullRequest: Lumberjack_V1_PullRequestState? = nil
+    var _authorshipOverridden: Bool = false
+    var _setupState: Lumberjack_V1_SetupState = .unspecified
+    var _setupError: String = String()
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _branchName = source._branchName
+      _directoryPath = source._directoryPath
+      _githubPrNumber = source._githubPrNumber
+      _lastSyncedAt = source._lastSyncedAt
+      _needsReconciliation = source._needsReconciliation
+      _dirty = source._dirty
+      _orphaned = source._orphaned
+      _localOnlyCommits = source._localOnlyCommits
+      _reconciliationNote = source._reconciliationNote
+      _branchDisparity = source._branchDisparity
+      _checkedOutBranch = source._checkedOutBranch
+      _authorship = source._authorship
+      _pullRequest = source._pullRequest
+      _authorshipOverridden = source._authorshipOverridden
+      _setupState = source._setupState
+      _setupError = source._setupError
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self.branchName) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self.directoryPath) }()
-      case 3: try { try decoder.decodeSingularInt64Field(value: &self._githubPrNumber) }()
-      case 5: try { try decoder.decodeSingularMessageField(value: &self._lastSyncedAt) }()
-      case 6: try { try decoder.decodeSingularBoolField(value: &self.needsReconciliation) }()
-      case 7: try { try decoder.decodeSingularBoolField(value: &self.dirty) }()
-      case 8: try { try decoder.decodeSingularBoolField(value: &self.orphaned) }()
-      case 9: try { try decoder.decodeSingularInt64Field(value: &self.localOnlyCommits) }()
-      case 10: try { try decoder.decodeSingularStringField(value: &self.reconciliationNote) }()
-      case 11: try { try decoder.decodeSingularBoolField(value: &self.branchDisparity) }()
-      case 12: try { try decoder.decodeSingularStringField(value: &self.checkedOutBranch) }()
-      case 13: try { try decoder.decodeSingularEnumField(value: &self.authorship) }()
-      case 14: try { try decoder.decodeSingularMessageField(value: &self._pullRequest) }()
-      case 15: try { try decoder.decodeSingularBoolField(value: &self.authorshipOverridden) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._branchName) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._directoryPath) }()
+        case 3: try { try decoder.decodeSingularInt64Field(value: &_storage._githubPrNumber) }()
+        case 5: try { try decoder.decodeSingularMessageField(value: &_storage._lastSyncedAt) }()
+        case 6: try { try decoder.decodeSingularBoolField(value: &_storage._needsReconciliation) }()
+        case 7: try { try decoder.decodeSingularBoolField(value: &_storage._dirty) }()
+        case 8: try { try decoder.decodeSingularBoolField(value: &_storage._orphaned) }()
+        case 9: try { try decoder.decodeSingularInt64Field(value: &_storage._localOnlyCommits) }()
+        case 10: try { try decoder.decodeSingularStringField(value: &_storage._reconciliationNote) }()
+        case 11: try { try decoder.decodeSingularBoolField(value: &_storage._branchDisparity) }()
+        case 12: try { try decoder.decodeSingularStringField(value: &_storage._checkedOutBranch) }()
+        case 13: try { try decoder.decodeSingularEnumField(value: &_storage._authorship) }()
+        case 14: try { try decoder.decodeSingularMessageField(value: &_storage._pullRequest) }()
+        case 15: try { try decoder.decodeSingularBoolField(value: &_storage._authorshipOverridden) }()
+        case 16: try { try decoder.decodeSingularEnumField(value: &_storage._setupState) }()
+        case 17: try { try decoder.decodeSingularStringField(value: &_storage._setupError) }()
+        default: break
+        }
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    if !self.branchName.isEmpty {
-      try visitor.visitSingularStringField(value: self.branchName, fieldNumber: 1)
-    }
-    if !self.directoryPath.isEmpty {
-      try visitor.visitSingularStringField(value: self.directoryPath, fieldNumber: 2)
-    }
-    try { if let v = self._githubPrNumber {
-      try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
-    } }()
-    try { if let v = self._lastSyncedAt {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
-    } }()
-    if self.needsReconciliation != false {
-      try visitor.visitSingularBoolField(value: self.needsReconciliation, fieldNumber: 6)
-    }
-    if self.dirty != false {
-      try visitor.visitSingularBoolField(value: self.dirty, fieldNumber: 7)
-    }
-    if self.orphaned != false {
-      try visitor.visitSingularBoolField(value: self.orphaned, fieldNumber: 8)
-    }
-    if self.localOnlyCommits != 0 {
-      try visitor.visitSingularInt64Field(value: self.localOnlyCommits, fieldNumber: 9)
-    }
-    if !self.reconciliationNote.isEmpty {
-      try visitor.visitSingularStringField(value: self.reconciliationNote, fieldNumber: 10)
-    }
-    if self.branchDisparity != false {
-      try visitor.visitSingularBoolField(value: self.branchDisparity, fieldNumber: 11)
-    }
-    if !self.checkedOutBranch.isEmpty {
-      try visitor.visitSingularStringField(value: self.checkedOutBranch, fieldNumber: 12)
-    }
-    if self.authorship != .unspecified {
-      try visitor.visitSingularEnumField(value: self.authorship, fieldNumber: 13)
-    }
-    try { if let v = self._pullRequest {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
-    } }()
-    if self.authorshipOverridden != false {
-      try visitor.visitSingularBoolField(value: self.authorshipOverridden, fieldNumber: 15)
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      if !_storage._branchName.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._branchName, fieldNumber: 1)
+      }
+      if !_storage._directoryPath.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._directoryPath, fieldNumber: 2)
+      }
+      try { if let v = _storage._githubPrNumber {
+        try visitor.visitSingularInt64Field(value: v, fieldNumber: 3)
+      } }()
+      try { if let v = _storage._lastSyncedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+      } }()
+      if _storage._needsReconciliation != false {
+        try visitor.visitSingularBoolField(value: _storage._needsReconciliation, fieldNumber: 6)
+      }
+      if _storage._dirty != false {
+        try visitor.visitSingularBoolField(value: _storage._dirty, fieldNumber: 7)
+      }
+      if _storage._orphaned != false {
+        try visitor.visitSingularBoolField(value: _storage._orphaned, fieldNumber: 8)
+      }
+      if _storage._localOnlyCommits != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._localOnlyCommits, fieldNumber: 9)
+      }
+      if !_storage._reconciliationNote.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._reconciliationNote, fieldNumber: 10)
+      }
+      if _storage._branchDisparity != false {
+        try visitor.visitSingularBoolField(value: _storage._branchDisparity, fieldNumber: 11)
+      }
+      if !_storage._checkedOutBranch.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._checkedOutBranch, fieldNumber: 12)
+      }
+      if _storage._authorship != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._authorship, fieldNumber: 13)
+      }
+      try { if let v = _storage._pullRequest {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 14)
+      } }()
+      if _storage._authorshipOverridden != false {
+        try visitor.visitSingularBoolField(value: _storage._authorshipOverridden, fieldNumber: 15)
+      }
+      if _storage._setupState != .unspecified {
+        try visitor.visitSingularEnumField(value: _storage._setupState, fieldNumber: 16)
+      }
+      if !_storage._setupError.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._setupError, fieldNumber: 17)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Lumberjack_V1_Worktree, rhs: Lumberjack_V1_Worktree) -> Bool {
-    if lhs.branchName != rhs.branchName {return false}
-    if lhs.directoryPath != rhs.directoryPath {return false}
-    if lhs._githubPrNumber != rhs._githubPrNumber {return false}
-    if lhs._lastSyncedAt != rhs._lastSyncedAt {return false}
-    if lhs.needsReconciliation != rhs.needsReconciliation {return false}
-    if lhs.dirty != rhs.dirty {return false}
-    if lhs.orphaned != rhs.orphaned {return false}
-    if lhs.localOnlyCommits != rhs.localOnlyCommits {return false}
-    if lhs.reconciliationNote != rhs.reconciliationNote {return false}
-    if lhs.branchDisparity != rhs.branchDisparity {return false}
-    if lhs.checkedOutBranch != rhs.checkedOutBranch {return false}
-    if lhs.authorship != rhs.authorship {return false}
-    if lhs._pullRequest != rhs._pullRequest {return false}
-    if lhs.authorshipOverridden != rhs.authorshipOverridden {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._branchName != rhs_storage._branchName {return false}
+        if _storage._directoryPath != rhs_storage._directoryPath {return false}
+        if _storage._githubPrNumber != rhs_storage._githubPrNumber {return false}
+        if _storage._lastSyncedAt != rhs_storage._lastSyncedAt {return false}
+        if _storage._needsReconciliation != rhs_storage._needsReconciliation {return false}
+        if _storage._dirty != rhs_storage._dirty {return false}
+        if _storage._orphaned != rhs_storage._orphaned {return false}
+        if _storage._localOnlyCommits != rhs_storage._localOnlyCommits {return false}
+        if _storage._reconciliationNote != rhs_storage._reconciliationNote {return false}
+        if _storage._branchDisparity != rhs_storage._branchDisparity {return false}
+        if _storage._checkedOutBranch != rhs_storage._checkedOutBranch {return false}
+        if _storage._authorship != rhs_storage._authorship {return false}
+        if _storage._pullRequest != rhs_storage._pullRequest {return false}
+        if _storage._authorshipOverridden != rhs_storage._authorshipOverridden {return false}
+        if _storage._setupState != rhs_storage._setupState {return false}
+        if _storage._setupError != rhs_storage._setupError {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2964,7 +3374,7 @@ nonisolated extension Lumberjack_V1_ListLoginsResponse: SwiftProtobuf.Message, S
 
 nonisolated extension Lumberjack_V1_SetSetupConsentRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".SetSetupConsentRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}repository\0\u{1}checksum\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}repository\0\u{1}checksum\0\u{3}directory_path\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2974,6 +3384,7 @@ nonisolated extension Lumberjack_V1_SetSetupConsentRequest: SwiftProtobuf.Messag
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.repository) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.checksum) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.directoryPath) }()
       default: break
       }
     }
@@ -2986,12 +3397,16 @@ nonisolated extension Lumberjack_V1_SetSetupConsentRequest: SwiftProtobuf.Messag
     if !self.checksum.isEmpty {
       try visitor.visitSingularStringField(value: self.checksum, fieldNumber: 2)
     }
+    if !self.directoryPath.isEmpty {
+      try visitor.visitSingularStringField(value: self.directoryPath, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Lumberjack_V1_SetSetupConsentRequest, rhs: Lumberjack_V1_SetSetupConsentRequest) -> Bool {
     if lhs.repository != rhs.repository {return false}
     if lhs.checksum != rhs.checksum {return false}
+    if lhs.directoryPath != rhs.directoryPath {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -2999,7 +3414,7 @@ nonisolated extension Lumberjack_V1_SetSetupConsentRequest: SwiftProtobuf.Messag
 
 nonisolated extension Lumberjack_V1_SetSetupConsentResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".SetSetupConsentResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}repository\0\u{1}accepted\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}repository\0\u{1}accepted\0\u{1}setups\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3009,6 +3424,7 @@ nonisolated extension Lumberjack_V1_SetSetupConsentResponse: SwiftProtobuf.Messa
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularMessageField(value: &self._repository) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.accepted) }()
+      case 3: try { try decoder.decodeRepeatedMessageField(value: &self.setups) }()
       default: break
       }
     }
@@ -3025,12 +3441,16 @@ nonisolated extension Lumberjack_V1_SetSetupConsentResponse: SwiftProtobuf.Messa
     if self.accepted != false {
       try visitor.visitSingularBoolField(value: self.accepted, fieldNumber: 2)
     }
+    if !self.setups.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.setups, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Lumberjack_V1_SetSetupConsentResponse, rhs: Lumberjack_V1_SetSetupConsentResponse) -> Bool {
     if lhs._repository != rhs._repository {return false}
     if lhs.accepted != rhs.accepted {return false}
+    if lhs.setups != rhs.setups {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3100,6 +3520,198 @@ nonisolated extension Lumberjack_V1_TrustSetupStepsResponse: SwiftProtobuf.Messa
 
   static func ==(lhs: Lumberjack_V1_TrustSetupStepsResponse, rhs: Lumberjack_V1_TrustSetupStepsResponse) -> Bool {
     if lhs._repository != rhs._repository {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lumberjack_V1_ListOutstandingSetupsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ListOutstandingSetupsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}repository\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.repository) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.repository.isEmpty {
+      try visitor.visitSingularStringField(value: self.repository, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lumberjack_V1_ListOutstandingSetupsRequest, rhs: Lumberjack_V1_ListOutstandingSetupsRequest) -> Bool {
+    if lhs.repository != rhs.repository {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lumberjack_V1_ListOutstandingSetupsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ListOutstandingSetupsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}setups\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.setups) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.setups.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.setups, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lumberjack_V1_ListOutstandingSetupsResponse, rhs: Lumberjack_V1_ListOutstandingSetupsResponse) -> Bool {
+    if lhs.setups != rhs.setups {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lumberjack_V1_GetWorktreeSetupRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetWorktreeSetupRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}repository\0\u{3}directory_path\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.repository) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.directoryPath) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.repository.isEmpty {
+      try visitor.visitSingularStringField(value: self.repository, fieldNumber: 1)
+    }
+    if !self.directoryPath.isEmpty {
+      try visitor.visitSingularStringField(value: self.directoryPath, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lumberjack_V1_GetWorktreeSetupRequest, rhs: Lumberjack_V1_GetWorktreeSetupRequest) -> Bool {
+    if lhs.repository != rhs.repository {return false}
+    if lhs.directoryPath != rhs.directoryPath {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lumberjack_V1_GetWorktreeSetupResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetWorktreeSetupResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}setup\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._setup) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._setup {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lumberjack_V1_GetWorktreeSetupResponse, rhs: Lumberjack_V1_GetWorktreeSetupResponse) -> Bool {
+    if lhs._setup != rhs._setup {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lumberjack_V1_RecordSetupResultRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RecordSetupResultRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}repository\0\u{3}directory_path\0\u{1}error\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.repository) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.directoryPath) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._error) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.repository.isEmpty {
+      try visitor.visitSingularStringField(value: self.repository, fieldNumber: 1)
+    }
+    if !self.directoryPath.isEmpty {
+      try visitor.visitSingularStringField(value: self.directoryPath, fieldNumber: 2)
+    }
+    try { if let v = self._error {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lumberjack_V1_RecordSetupResultRequest, rhs: Lumberjack_V1_RecordSetupResultRequest) -> Bool {
+    if lhs.repository != rhs.repository {return false}
+    if lhs.directoryPath != rhs.directoryPath {return false}
+    if lhs._error != rhs._error {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Lumberjack_V1_RecordSetupResultResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RecordSetupResultResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Lumberjack_V1_RecordSetupResultResponse, rhs: Lumberjack_V1_RecordSetupResultResponse) -> Bool {
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -3202,7 +3814,7 @@ nonisolated extension Lumberjack_V1_AddWorktreeRequest: SwiftProtobuf.Message, S
 
 nonisolated extension Lumberjack_V1_AddWorktreeResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".AddWorktreeResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}directory_path\0\u{1}branch\0\u{3}branch_created\0\u{3}setup_error\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}directory_path\0\u{1}branch\0\u{3}branch_created\0\u{3}setup_error\0\u{3}setup_state\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -3214,6 +3826,7 @@ nonisolated extension Lumberjack_V1_AddWorktreeResponse: SwiftProtobuf.Message, 
       case 2: try { try decoder.decodeSingularStringField(value: &self.branch) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.branchCreated) }()
       case 4: try { try decoder.decodeSingularStringField(value: &self.setupError) }()
+      case 5: try { try decoder.decodeSingularEnumField(value: &self.setupState) }()
       default: break
       }
     }
@@ -3232,6 +3845,9 @@ nonisolated extension Lumberjack_V1_AddWorktreeResponse: SwiftProtobuf.Message, 
     if !self.setupError.isEmpty {
       try visitor.visitSingularStringField(value: self.setupError, fieldNumber: 4)
     }
+    if self.setupState != .unspecified {
+      try visitor.visitSingularEnumField(value: self.setupState, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -3240,6 +3856,7 @@ nonisolated extension Lumberjack_V1_AddWorktreeResponse: SwiftProtobuf.Message, 
     if lhs.branch != rhs.branch {return false}
     if lhs.branchCreated != rhs.branchCreated {return false}
     if lhs.setupError != rhs.setupError {return false}
+    if lhs.setupState != rhs.setupState {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

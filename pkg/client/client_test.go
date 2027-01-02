@@ -104,24 +104,6 @@ func (stubServer) ListLogins(context.Context, *lumberjackv1.ListLoginsRequest) (
 	return &lumberjackv1.ListLoginsResponse{Logins: []string{"alice", "bob"}, Current: "bob"}, nil
 }
 
-func (stubServer) SetSetupConsent(_ context.Context, req *lumberjackv1.SetSetupConsentRequest) (*lumberjackv1.SetSetupConsentResponse, error) {
-	return &lumberjackv1.SetSetupConsentResponse{
-		Repository: &lumberjackv1.Repository{DirPrefix: req.GetRepository()},
-		Accepted:   req.GetChecksum() == "current",
-	}, nil
-}
-
-func (stubServer) TrustSetupSteps(_ context.Context, req *lumberjackv1.TrustSetupStepsRequest) (*lumberjackv1.TrustSetupStepsResponse, error) {
-	return &lumberjackv1.TrustSetupStepsResponse{
-		Repository: &lumberjackv1.Repository{
-			DirPrefix: req.GetRepository(),
-			SetupSteps: &lumberjackv1.SetupSteps{
-				TrustedChecksums: []string{req.GetChecksum()},
-			},
-		},
-	}, nil
-}
-
 func (stubServer) AddWorktree(_ context.Context, req *lumberjackv1.AddWorktreeRequest) (*lumberjackv1.AddWorktreeResponse, error) {
 	return &lumberjackv1.AddWorktreeResponse{
 		Branch:        req.GetBranch(),
@@ -445,29 +427,6 @@ func TestClientMarkViewed(t *testing.T) {
 	}
 }
 
-func TestClientSetupConsent(t *testing.T) {
-	c := startStub(t)
-	repo, accepted, err := c.SetSetupConsent(context.Background(), "a", "current")
-	if err != nil || !accepted || repo.GetDirPrefix() != "a" {
-		t.Errorf("SetSetupConsent = %+v, %v, %v", repo, accepted, err)
-	}
-	if _, accepted, err := c.SetSetupConsent(context.Background(), "a", "stale"); err != nil || accepted {
-		t.Errorf("a stale checksum must come back rejected (accepted = %v, err = %v)", accepted, err)
-	}
-}
-
-func TestClientTrustSetupSteps(t *testing.T) {
-	c := startStub(t)
-	repo, err := c.TrustSetupSteps(context.Background(), "a", "sha256:abc")
-	if err != nil {
-		t.Fatalf("TrustSetupSteps: %v", err)
-	}
-	got := repo.GetSetupSteps().GetTrustedChecksums()
-	if len(got) != 1 || got[0] != "sha256:abc" {
-		t.Errorf("TrustedChecksums = %v", got)
-	}
-}
-
 func TestClientAddWorktree(t *testing.T) {
 	c := startStub(t)
 	resp, err := c.AddWorktree(context.Background(), "a", "feature/x")
@@ -603,8 +562,19 @@ func TestEveryMethodMapsServerErrors(t *testing.T) {
 			return err
 		},
 		"SetSetupConsent": func(c *Client) error {
-			_, _, err := c.SetSetupConsent(context.Background(), "a", "x")
+			_, err := c.SetSetupConsent(context.Background(), "a", "x", "")
 			return err
+		},
+		"ListOutstandingSetups": func(c *Client) error {
+			_, err := c.ListOutstandingSetups(context.Background(), "a")
+			return err
+		},
+		"GetWorktreeSetup": func(c *Client) error {
+			_, err := c.GetWorktreeSetup(context.Background(), "a", "/wt")
+			return err
+		},
+		"RecordSetupResult": func(c *Client) error {
+			return c.RecordSetupResult(context.Background(), "a", "/wt", nil)
 		},
 		"ListWorktrees": func(c *Client) error {
 			_, err := c.ListWorktrees(context.Background(), "a")

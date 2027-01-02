@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/ceilingfish/lumberjack/internal/present"
@@ -85,8 +86,9 @@ func renderRepositoryDetail(w io.Writer, r *lumberjackv1.Repository, color bool)
 	if r.GetLastSyncError() != "" {
 		t.row("Last error:\t%s\n", present.StatusErr(r.GetLastSyncError(), color))
 	}
-	if SetupConsentPending(r) {
-		t.row("Setup steps:\t⚠ run-command consent pending\n")
+	for _, s := range r.GetOutstandingSetups() {
+		t.row("Setup:\t%s: %s\n", present.Branch(visible(s.GetBranchName()), color),
+			present.StatusWarn("⚠ "+SetupWarning(s.GetState(), s.GetError()), color))
 	}
 	return t.flush()
 }
@@ -216,7 +218,17 @@ func actionVerb(a lumberjackv1.WorktreeAction) string {
 // worktreeStatus renders the reconciliation state, prefixing a warning marker
 // when the worktree needs attention.
 func worktreeStatus(wt *lumberjackv1.Worktree, color bool) string {
-	note := wt.GetReconciliationNote()
+	note := oneLine(wt.GetReconciliationNote())
+	warning := SetupWarning(wt.GetSetupState(), wt.GetSetupError())
+	if wt.GetSetupState() == lumberjackv1.SetupState_SETUP_STATE_FAILED {
+		note = strings.TrimSuffix(strings.TrimSuffix(note, "setup: "+oneLine(wt.GetSetupError())), "; ")
+	}
+	if warning != "" {
+		if note != "" {
+			warning = note + "; " + warning
+		}
+		return present.StatusWarn("⚠ "+warning, color)
+	}
 	switch {
 	case note == "":
 		return present.StatusOK("ok", color)

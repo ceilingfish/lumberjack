@@ -24,10 +24,9 @@ type stubService struct {
 	lumberjackv1.UnimplementedLumberjackServiceServer
 	repos     []*lumberjackv1.Repository
 	worktrees []*lumberjackv1.Worktree
-	// addBranchCreated/addSetupError drive what AddWorktree reports; addErr, if
+	// addBranchCreated drives what AddWorktree reports; addErr, if
 	// set, makes it fail. lastAddBranch records the branch it received.
 	addBranchCreated bool
-	addSetupError    string
 	addErr           error
 	lastAddBranch    string
 	deleteConfirm    bool // first delete returns RequiresConfirmation
@@ -45,8 +44,6 @@ type stubService struct {
 	loginCurrent        string
 	loginErr            error
 	lastSetLogin        string
-	setupSteps          *lumberjackv1.SetupSteps
-	setupConsentGiven   bool
 	lastTrustedChecksum string
 	// tidyMoves is what Tidy reports; lastTidyTarget/lastTidyDryRun record the
 	// request it received, so tests can assert on scoping and --dry-run.
@@ -117,34 +114,15 @@ func (s *stubService) InitRepository(_ context.Context, req *lumberjackv1.InitRe
 		Repository: &lumberjackv1.Repository{
 			LocalPath: req.GetLocalPath(), GithubOwner: "o", GithubName: "n",
 			WorktreeParentDir: filepath.Dir(req.GetLocalPath()), DirPrefix: "n",
-			SetupSteps: s.setupSteps,
 		},
 		Adopted: s.initAdopted,
-	}, nil
-}
-
-func (s *stubService) SetSetupConsent(_ context.Context, req *lumberjackv1.SetSetupConsentRequest) (*lumberjackv1.SetSetupConsentResponse, error) {
-	s.setupConsentGiven = true
-	accepted := req.GetChecksum() == s.setupSteps.GetCurrentChecksum()
-	steps := s.setupSteps
-	if accepted && steps != nil {
-		steps = &lumberjackv1.SetupSteps{
-			IsDefined: true, IsTrusted: true,
-			TrustedChecksums: []string{steps.GetCurrentChecksum()},
-			CurrentChecksum:  steps.GetCurrentChecksum(),
-			Steps:            steps.GetSteps(),
-		}
-	}
-	return &lumberjackv1.SetSetupConsentResponse{
-		Repository: &lumberjackv1.Repository{DirPrefix: req.GetRepository(), SetupSteps: steps},
-		Accepted:   accepted,
 	}, nil
 }
 
 func (s *stubService) TrustSetupSteps(_ context.Context, req *lumberjackv1.TrustSetupStepsRequest) (*lumberjackv1.TrustSetupStepsResponse, error) {
 	s.lastTrustedChecksum = req.GetChecksum()
 	return &lumberjackv1.TrustSetupStepsResponse{
-		Repository: &lumberjackv1.Repository{DirPrefix: req.GetRepository(), SetupSteps: s.setupSteps},
+		Repository: &lumberjackv1.Repository{DirPrefix: req.GetRepository()},
 	}, nil
 }
 
@@ -160,7 +138,6 @@ func (s *stubService) GetRepository(_ context.Context, req *lumberjackv1.GetRepo
 	return &lumberjackv1.GetRepositoryResponse{Repository: &lumberjackv1.Repository{
 		DirPrefix: req.GetRepository(), LocalPath: "/p/n", GithubOwner: "o", GithubName: "n", Host: "github.com",
 		LastSyncStatus: lumberjackv1.SyncStatus_SYNC_STATUS_OK,
-		SetupSteps:     s.setupSteps,
 	}}, nil
 }
 
@@ -169,7 +146,7 @@ func (s *stubService) ListWorktrees(context.Context, *lumberjackv1.ListWorktrees
 }
 
 // AddWorktree echoes the branch it was asked for, recording it, and reports
-// whatever addSetupError/addBranchCreated a test set.
+// whatever addBranchCreated a test set.
 func (s *stubService) AddWorktree(_ context.Context, req *lumberjackv1.AddWorktreeRequest) (*lumberjackv1.AddWorktreeResponse, error) {
 	s.lastAddBranch = req.GetBranch()
 	if s.addErr != nil {
@@ -177,7 +154,7 @@ func (s *stubService) AddWorktree(_ context.Context, req *lumberjackv1.AddWorktr
 	}
 	return &lumberjackv1.AddWorktreeResponse{
 		DirectoryPath: "/p/n-x", Branch: req.GetBranch(),
-		BranchCreated: s.addBranchCreated, SetupError: s.addSetupError,
+		BranchCreated: s.addBranchCreated,
 	}, nil
 }
 
@@ -282,74 +259,6 @@ func TestCmdInitReportsAdoptedWorktrees(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output %q missing %q", out, want)
 		}
-	}
-}
-
-func TestCmdInitPromptsForSetupConsentAndRecordsYes(t *testing.T) {
-	stub := &stubService{
-		setupSteps: pendingSetupSteps("go mod download"),
-	}
-	serveStub(t, stub)
-
-	out, err := run(t, "y\n", "init", ".")
-	if err != nil {
-		t.Fatalf("init: %v", err)
-	}
-	if !strings.Contains(out, "go mod download") {
-		t.Errorf("expected the run-command to be shown, got %q", out)
-	}
-	if !strings.Contains(out, "Consent recorded") {
-		t.Errorf("expected consent-recorded confirmation, got %q", out)
-	}
-	if !stub.setupConsentGiven {
-		t.Error("expected SetSetupConsent to have been called")
-	}
-}
-
-func TestCmdInitPromptsForSetupConsentAndRespectsNo(t *testing.T) {
-	stub := &stubService{
-		setupSteps: pendingSetupSteps("rm -rf /"),
-	}
-	serveStub(t, stub)
-
-	out, err := run(t, "n\n", "init", ".")
-	if err != nil {
-		t.Fatalf("init: %v", err)
-	}
-	if !strings.Contains(out, "Not consented") {
-		t.Errorf("expected a not-consented message, got %q", out)
-	}
-	if stub.setupConsentGiven {
-		t.Error("SetSetupConsent should not have been called after declining")
-	}
-}
-
-func TestCmdInitNoPromptWhenConsentNotPending(t *testing.T) {
-	stub := &stubService{}
-	serveStub(t, stub)
-
-	out, err := run(t, "", "init", ".")
-	if err != nil {
-		t.Fatalf("init: %v", err)
-	}
-	if strings.Contains(out, "run on every new worktree") {
-		t.Errorf("did not expect a consent prompt, got %q", out)
-	}
-}
-
-func TestCmdStatusDetailSurfacesPendingConsent(t *testing.T) {
-	stub := &stubService{setupSteps: pendingSetupSteps("echo hi")}
-	serveStub(t, stub)
-
-	out, err := run(t, "n\n", "status", "--repository", "n")
-	if err != nil {
-		t.Fatalf("status --repository n: %v", err)
-	}
-	if !strings.Contains(out, "consent pending") {
-		t.Errorf("expected detail to flag pending consent, got %q", out)
-	}
-	if !strings.Contains(out, "echo hi") {
-		t.Errorf("expected the consent prompt to run, got %q", out)
 	}
 }
 
@@ -541,19 +450,6 @@ func TestCmdWorktreeAddReportsCreatedBranch(t *testing.T) {
 		t.Fatalf("worktree add: %v", err)
 	}
 	if !strings.Contains(out, "Created branch") {
-		t.Errorf("out = %q", out)
-	}
-}
-
-// A setup-step failure is a warning, not an error: the worktree is created and
-// tracked either way, so the command must still succeed.
-func TestCmdWorktreeAddWarnsOnSetupFailure(t *testing.T) {
-	serveStub(t, &stubService{addSetupError: "step 1 (copy-file) failed: no such file"})
-	out, err := run(t, "", "worktree", "add", "feature/x", "--repository", "n")
-	if err != nil {
-		t.Fatalf("worktree add: %v", err)
-	}
-	if !strings.Contains(out, "⚠ setup:") || !strings.Contains(out, "copy-file") {
 		t.Errorf("out = %q", out)
 	}
 }

@@ -28,10 +28,8 @@ func TestCmdRejectsBadFormatBeforeActing(t *testing.T) {
 		{"daemon", "start"},
 		{"daemon", "stop"},
 		{"daemon", "status"},
-		{"setup-steps", "add", "make build"},
-		{"setup-steps", "list"},
-		{"setup-steps", "remove", "make build"},
 		{"setup-steps", "run"},
+		{"setup-steps", "trust"},
 	}
 	for _, args := range commands {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -74,10 +72,8 @@ func TestCmdSetupStepsOutsideAWorktree(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	for _, args := range [][]string{
-		{"setup-steps", "add", "make build"},
-		{"setup-steps", "list"},
-		{"setup-steps", "remove", "make build"},
 		{"setup-steps", "run"},
+		{"setup-steps", "trust"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			if _, err := run(t, "", args...); err == nil {
